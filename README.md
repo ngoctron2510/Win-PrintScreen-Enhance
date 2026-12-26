@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/logo.svg" width="96" height="96" alt="Win PrintScreen Enhance Logo" />
   <h1>Win PrintScreen Enhance</h1>
-  <p><b>Click a window or drag a region. Blur text, add notes and record your screen on Windows 11.</b></p>
+  <p><b>Upgrades Windows 11's built-in screenshot and screen recording to be faster and smarter, while keeping the familiar native interface and post-capture workflow intact.</b></p>
 
   <p>
     <b>English</b> ·
@@ -18,7 +18,9 @@
   </p>
 
   <p>
+    <a href="https://github.com/ngoctron2510/Win-PrintScreen-Enhance/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.8%20Fork-107C10?style=flat-square&logo=github" alt="Release v1.0.8 Fork" /></a>
     <img src="https://img.shields.io/badge/Platform-Windows%2011%20(x64)-0078D4?style=flat-square&logo=windows11&logoColor=white" alt="Windows 11 x64" />
+    <a href="https://github.com/ngoctron2510/Win-PrintScreen-Enhance/releases/latest/download/WinPrintScreenEnhance.exe"><img src="https://img.shields.io/badge/Portable-1.5%20MB%20EXE-0F766E?style=flat-square" alt="Portable 1.5 MB" /></a>
     <img src="https://img.shields.io/badge/Core-Rust%20Win32%20%2F%20DWM-CE422B?style=flat-square&logo=rust&logoColor=white" alt="Rust Win32" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="MIT License" /></a>
   </p>
@@ -26,19 +28,16 @@
   <br />
 
   <p>
-    <a href="https://github.com/pitroytech2/Win-PrintScreen-Enhance/releases/latest/download/WinPrintScreenEnhance.exe">
+    <a href="https://github.com/ngoctron2510/Win-PrintScreen-Enhance/releases/latest/download/WinPrintScreenEnhance.exe">
       <img src="assets/download-en.svg" height="52" alt="Download WinPrintScreenEnhance.exe" />
     </a>
-    <br />
-    <a href="https://github.com/pitroytech2/Win-PrintScreen-Enhance/releases/latest">Latest release</a> ·
-    <a href="https://github.com/pitroytech2/Win-PrintScreen-Enhance/releases/latest/download/SHA256SUMS.txt">SHA-256</a>
   </p>
 
   <p>
     <a href="#introduction">Introduction</a> ·
-    <a href="#key-features">Key features</a> ·
+    <a href="#key-upgrades">Key Upgrades</a> ·
     <a href="#screenshots">Screenshots</a> ·
-    <a href="#ocr-shortcuts">OCR shortcuts</a> ·
+    <a href="#comparison-with-default-windows-11-clipper">Comparison</a> ·
     <a href="#installation--build">Install & Build</a>
   </p>
 
@@ -55,23 +54,33 @@
 
 ## Introduction
 
-Press `Print Screen` and point at a window. Click to capture the whole window, or drag to grab just the part you need. **Win PrintScreen Enhance** lets you decide as you go, without switching capture modes first.
+Windows 11's built-in tools already handle post-processing really well (**Snipping Tool** offers accurate text OCR and clean basic markup, while **Video Trim** cuts recordings quickly and simply). Their only real weakness is the lack of smart object selection, multi-window capture, and practical customization options.
 
-Blur text and add notes right on the screenshot. If you prefer the familiar Windows editors, you can send the result to **Snipping Tool** or open a recording in **Video Trim**.
+**Win PrintScreen Enhance** solves all of those gaps while keeping Windows' great native post-capture workflow intact.
 
-**Free and open source.** [Download one portable EXE](https://github.com/pitroytech2/Win-PrintScreen-Enhance/releases/latest/download/WinPrintScreenEnhance.exe) (about 13 MB). Built in Rust for Windows 11, with offline OCR included.
+Written in Rust, SmartSnip runs from a single portable Windows executable with both OCR models included.
 
-## Key features
+## Key Upgrades
 
-- **Smart Select for screenshots and recordings.** A glowing outline follows the window under your pointer. Scroll to select a smaller pane or drag to define your own region.
-- **OCR text blur.** Sharing an account dashboard but want to hide your email? Turn on OCR before capturing. In **Auto**, drag across the whole area. The app targets detected text and numbers rather than blurring the entire image, including avatars and icons. Check the result before sharing and right-drag over any missed text.
-- **Multiple windows in one screenshot.** Need to show an error dialog alongside your settings? In Smart Select or Window mode, hold `Ctrl`, click each window and press `Enter`. The surrounding desktop becomes transparent.
-- **Rounded corners and shadows.** Remove stray background pixels around Windows 11 corners, choose a white or transparent background, and keep or drop the window shadow.
-- **Quick notes.** Circle a detail, draw a box, sketch freehand or drag a speech bubble from the spot you want to explain. You can open Quick notes directly from the blur toolbar.
-- **MP4 recording.** Use Smart Select to frame a window. Record system audio, your microphone or both, toggle the pointer and pause as needed.
-- **Everyday tools.** Pick a HEX color with the magnifier, set a shortcut for each capture mode, and choose how saved files are named.
+**v1.0.2 · Offline text blur:** Click the gray mosaic OCR icon next to the eyedropper in photo mode, then select a window or region. Drag across words on the frozen preview. Repeat as needed, Ctrl+Z to undo, Enter to continue after masking at least one word, Esc to cancel. Inspect the preview: OCR can miss words or misidentify image details.
 
-**Tip:** Go over the same text up to **five times** for stronger blur. Choose **Manual** to resize the brush. In **Settings → OCR**, blur individual words or blocks of text and choose smooth blur or pixelation (4, 8, 12 or 16 px).
+**Auto / Manual:** A second pass over text adds another blur pass or doubles the mosaic tile size. In Manual, left-drag over words to apply the same blur or mosaic as Auto. Adjust the brush diameter (8–64 DIP) with the slider next to Manual. Right-drag in either mode to brush temporarily. Release to return to the previous mode; Ctrl+Z undoes one stroke. M switches modes. Drag the six-dot grip or hint to move the tray, or use Tab. Full-screen captures place it at the bottom. Check the result before pressing Enter; complex backgrounds may be skipped.
+
+**Settings → OCR:** Auto (default on fresh installs) locates text without transcription first. Select RustO Tiny or VI Synth for explicit recognition. Choose separate words or nearby words grouped on the same line, smooth blur or 4/8/12/16 px mosaic, start in OCR mode and toggle instructions. [Local measurements](docs/OCR_BENCHMARK.md).
+
+- **Smart Select (for both Screenshots & Screen Recording):** Hover anywhere to snap windows automatically — left-click once to select a window, scroll the wheel to step into inner panels, or drag to select a custom area without switching modes first.
+- **`Ctrl + Click` Multi-Window Capture:** Hold `Ctrl` and click multiple windows, then press `Enter` — everything outside the selected windows becomes 100% transparent.
+- **Clean Rounded-Corner Matting:** Strips the 4 dark background corners on Windows 11 rounded windows into a transparent (or white) background, with optional clean drop shadow.
+- **Expanded Post-Capture Annotations (across all 4 toolbar themes: Win11 Fluent, macOS, Linux/GNOME, Huawei):**
+  - **Move Capture Frame:** Drag inside the selection to reposition the capture box without resizing.
+  - **Highlight, Line & Arrow:** Draw rectangles, ellipses, freehand strokes, straight lines, or arrows with 4 preset colors and **3 lineweight levels** (Thin / Medium / Thick).
+  - **Direct Text & Thinking Box Callouts:** Type directly onto the screenshot or inside pointer-anchored speech bubbles, choose your annotation font in **Settings → General** (default `Arial`), and resize text on the fly (`10–72 px`) using the **mouse wheel** or **`−` / `+`** sub-bar buttons.
+  - **Step Numbering (`1, 2, 3...`):** Click to place auto-incrementing numbered badges.
+  - **Region Blur / Mosaic:** Drag a rectangle over sensitive information to pixelate it with 3 mosaic block-size levels.
+  - Full `Ctrl + Z` / `Ctrl + Shift + Z` undo/redo, drag-to-move, handle resizing, and quick `[×]` / `Delete` removal.
+- **Standard-User Vietnamese IME (UniKey) Support:** **Auto-elevate as Administrator on launch** is configurable in **Settings → General** (disabled by default so standard-user IMEs like UniKey work out of the box without Windows UIPI blocking; enable it anytime if you need global hotkeys over elevated Admin windows).
+- **Built-in MP4 Screen Recorder:** Hardware H.264/AAC encoding (system audio + microphone, zero-drift pause/resume, optional mouse cursor); stopping a recording auto-saves to `Videos\Screen Recordings`, copies to the Clipboard, and opens **Video Trim** directly.
+- **Practical Customization:** Optional mouse cursor capture in screenshots, 6 independent per-mode shortcuts (working over Admin windows), `#HEX` color picker, 4 auto-save naming formats, separate border colors/dashed lines/glow for photo and video, and instant restoration of default Windows shortcuts whenever paused or closed.
 
 ## Screenshots
 
@@ -104,21 +113,26 @@ Blur text and add notes right on the screenshot. If you prefer the familiar Wind
   </tr>
 </table>
 
-## OCR shortcuts
+## Comparison with Default Windows 11 Clipper
 
-| Action | Result |
-| --- | --- |
-| **Unblur** | Brush over a blurred area to restore the original pixels before finishing |
-| Right-drag | Use the brush temporarily; release to return to the previous mode |
-| `Shift` + drag in Auto | Mask the entire region, including images and icons |
-| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
-| `Enter` / `Esc` | Finish / cancel |
+| Aspect | Default Windows 11 Clipper | Win PrintScreen Enhance |
+| :--- | :--- | :--- |
+| **Overlay startup latency** | `300 - 900 ms` delay | Under `5 ms` from memory |
+| **Selecting capture / record area** | Forces manual rectangle drag or mode switch first | **Smart Select** for both photo & video: click for window, scroll for sub-panel, drag for custom region |
+| **Multi-window capture** | Not supported | **Hold `Ctrl` + Click** to select multiple windows; everything outside them becomes 100% transparent |
+| **Screen recording (`MP4`)** | Manual region draw only | Smart Select window/region snap + hardware H.264/AAC + system/mic audio + cursor toggle + direct **Video Trim** handoff |
+| **Window rounded corners & shadow** | Often captures dark background pixels at the 4 corners | Cleans all 4 corners to transparent or white; optional clean drop shadow |
+| **Adjust selection & border styling** | Fixed border, no post-release resize | Separate photo/video border colors, solid/dashed line, `40%` glow, optional 8-handle resize |
+| **Per-mode shortcuts** | General trigger keys only | 6 independent shortcut slots + 1-click Pause/Restore to stock Windows |
+| **Save folders & naming** | Single fixed naming pattern | Separate `Pictures\Screenshots` & `Videos\Screen Recordings` folders + 4 naming formats |
+| **Color picker (`#HEX`)** | Not included | Built into the top capture bar with pixel zoom |
+| **Memory footprint** | `40 - 90 MB` background RAM | Single `~12.07 MiB` `.exe`, `~8 - 14 MB` RAM, `0%` idle CPU |
 
 ## Installation & Build
 
 ### 1. Portable Executable (Recommended)
 
-1. Download [`WinPrintScreenEnhance.exe`](https://github.com/pitroytech2/Win-PrintScreen-Enhance/releases/latest/download/WinPrintScreenEnhance.exe) from [Releases](https://github.com/pitroytech2/Win-PrintScreen-Enhance/releases/latest).
+1. Download [`WinPrintScreenEnhance.exe`](https://github.com/ngoctron2510/Win-PrintScreen-Enhance/releases/latest/download/WinPrintScreenEnhance.exe) from [Releases](https://github.com/ngoctron2510/Win-PrintScreen-Enhance/releases/latest).
 2. Run the file directly. No installation or Administrator privileges required.
 
 ### 2. Build from Source
@@ -126,19 +140,15 @@ Blur text and add notes right on the screenshot. If you prefer the familiar Wind
 Requires Windows 11 (x64) and [Rust (`stable-x86_64-pc-windows-msvc`)](https://rustup.rs/).
 
 ```powershell
-git clone https://github.com/pitroytech2/Win-PrintScreen-Enhance.git
+git clone https://github.com/ngoctron2510/Win-PrintScreen-Enhance.git
 cd Win-PrintScreen-Enhance
 
 # Rust 1.94+
 cargo test --locked
-cargo build --release --locked --bin WinPrintScreenEnhance
+cargo build --release --bin WinPrintScreenEnhance
 ```
 
-Cargo output: `target/release/WinPrintScreenEnhance.exe` (`CARGO_TARGET_DIR` → `$CARGO_TARGET_DIR/release/`).
-
-- Published builds: `dist/WinPrintScreenEnhance.exe` + `dist/SHA256SUMS.txt`
-- Test builds: `dist/test/<build>/WinPrintScreenEnhance.exe`
-- [PowerShell · Dropbox](ARCHITECTURE.md#ss-workspace)
+The standalone binary is produced at `target\release\WinPrintScreenEnhance.exe`.
 
 <details>
 <summary><b>Command-Line Flags & Local Storage Paths</b></summary>
