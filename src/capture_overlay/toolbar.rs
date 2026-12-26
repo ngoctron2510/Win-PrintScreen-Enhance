@@ -3,7 +3,7 @@ use super::*;
 pub(super) const BAR_HEIGHT: i32 = 34;
 // Reserve space for the wider layout in either mode so switching never changes DPI.
 pub(super) const UNBLUR_DIP: i32 = 84;
-const EDITOR_WIDTH: i32 = 26 + 13 * 36 + UNBLUR_DIP + 2 + 48 + 134 + 20 + 16 + 3 * 7;
+const EDITOR_WIDTH: i32 = 26 + 19 * 36 + UNBLUR_DIP + 2 + 48 + 134 + 20 + 16 + 3 * 7;
 pub(super) fn bar_scale(mon: RECT, scale: f32) -> f32 {
     scale.min(((mon.right - mon.left - 28) as f32 / EDITOR_WIDTH as f32).max(0.5))
 }
@@ -180,6 +180,30 @@ impl OverlaySession {
                 "Ghi chú · Kéo để tạo bong bóng",
                 "Note · Drag to add a speech bubble",
             ),
+            AnnotationTool::TextBox => tr(
+                "Chữ trực tiếp · Nhấp hoặc kéo để viết chữ",
+                "Text · Click or drag to type directly",
+            ),
+            AnnotationTool::Line => tr(
+                "Đường thẳng · Kéo từ điểm đầu tới điểm cuối",
+                "Line · Drag from start to end point",
+            ),
+            AnnotationTool::Arrow => tr(
+                "Mũi tên · Kéo từ gốc tới điểm chỉ",
+                "Arrow · Drag from tail to target",
+            ),
+            AnnotationTool::StepNumber => tr(
+                "Đánh số · Nhấp lên ảnh để đặt số thứ tự",
+                "Step · Click on image to place numbered badge",
+            ),
+            AnnotationTool::BlurRect => tr(
+                "Làm mờ · Kéo khoanh vùng cần che thông tin riêng tư",
+                "Blur · Drag over private area to pixelate",
+            ),
+            AnnotationTool::MoveFrame => tr(
+                "Di chuyển khung · Kéo bên trong vùng chọn để dời khung",
+                "Move frame · Drag inside selection to reposition",
+            ),
             AnnotationTool::HighlightFreehand => {
                 tr("Vẽ tự do · Giữ và rê chuột", "Freehand · Drag to draw")
             }
@@ -345,6 +369,12 @@ impl OverlaySession {
                 true,
             ),
             (
+                ToggleToolMoveFrame,
+                "\u{E7C2}",
+                g.act_move_frame,
+                self.annot_tool == AnnotationTool::MoveFrame,
+            ),
+            (
                 Shape(HighlightShape::RoundedRect),
                 "",
                 tip("Khoanh khung", "Rectangle"),
@@ -363,10 +393,40 @@ impl OverlaySession {
                 self.annot_tool == AnnotationTool::HighlightFreehand,
             ),
             (
+                ToggleToolLine,
+                "",
+                g.act_annotate_line,
+                self.annot_tool == AnnotationTool::Line,
+            ),
+            (
+                ToggleToolArrow,
+                "",
+                g.act_annotate_arrow,
+                self.annot_tool == AnnotationTool::Arrow,
+            ),
+            (
                 ToggleToolThinking,
                 "\u{E8BD}",
                 g.act_annotate_thinking,
                 self.annot_tool == AnnotationTool::ThinkingCloud,
+            ),
+            (
+                ToggleToolText,
+                "\u{E8D2}",
+                g.act_annotate_text,
+                self.annot_tool == AnnotationTool::TextBox,
+            ),
+            (
+                ToggleToolStepNumber,
+                "",
+                g.act_annotate_step,
+                self.annot_tool == AnnotationTool::StepNumber,
+            ),
+            (
+                ToggleToolBlurRect,
+                "",
+                g.act_annotate_blur_rect,
+                self.annot_tool == AnnotationTool::BlurRect,
             ),
             (Palette, "", tip("Chọn màu", "Color"), self.palette_open),
             (UndoAnnotation, "\u{E7A7}", g.act_undo_annotation, false),
@@ -696,6 +756,10 @@ impl OverlaySession {
                 );
             }
             Freehand => draw_freehand_wave_glyph(buf, w, h, rect, s, fg),
+            ToggleToolLine => draw_line_button_glyph(buf, w, h, rect, s, fg),
+            ToggleToolArrow => draw_arrow_button_glyph(buf, w, h, rect, s, fg),
+            ToggleToolStepNumber => draw_step_number_button_glyph(buf, w, h, rect, s, fg),
+            ToggleToolBlurRect => draw_blur_rect_button_glyph(buf, w, h, rect, s, fg),
             Palette => {
                 let rgb = if self.annot_tool == AnnotationTool::ThinkingCloud {
                     THINKING_CLOUD_STYLES[self.thinking_style_idx].1

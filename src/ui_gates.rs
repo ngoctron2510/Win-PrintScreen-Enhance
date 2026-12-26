@@ -179,8 +179,10 @@ pub struct HubUiGates {
     pub tgl_start_with_windows: ControlGate,
     pub tgl_start_minimized: ControlGate,
     pub tgl_close_to_tray: ControlGate,
+    pub tgl_auto_elevate_admin: ControlGate,
     pub combo_theme_mode: ControlGate,
     pub combo_language: ControlGate,
+    pub combo_note_font: ControlGate,
     pub btn_open_config_json: ControlGate,
     pub btn_open_config_reg: ControlGate,
     pub btn_open_github: ControlGate,
@@ -406,8 +408,10 @@ pub fn compute_hub_ui_gates(state: &HubRuntimeState) -> HubUiGates {
         tgl_start_with_windows: gate_open_or_busy(),
         tgl_start_minimized: gate_open_or_busy(),
         tgl_close_to_tray: gate_open_or_busy(),
+        tgl_auto_elevate_admin: gate_open_or_busy(),
         combo_theme_mode: gate_open_or_busy(),
         combo_language: gate_open_or_busy(),
+        combo_note_font: gate_open_or_busy(),
         btn_open_config_json: gate_open_or_busy(),
         btn_open_config_reg: gate_open_or_busy(),
         btn_open_github: nav_gate(),
@@ -429,6 +433,12 @@ pub struct OverlayGateInput {
     /// `0`: Tắt · `1`: Khoanh khung (Chữ nhật / Elip) · `2`: Khoanh tự do
     pub highlight_mode: u8,
     pub thinking_tool_active: bool,
+    pub text_tool_active: bool,
+    pub arrow_tool_active: bool,
+    pub line_tool_active: bool,
+    pub step_tool_active: bool,
+    pub blur_rect_tool_active: bool,
+    pub move_frame_active: bool,
     pub undo_count: usize,
     pub redo_count: usize,
 }
@@ -437,6 +447,12 @@ pub struct OverlayGateInput {
 pub struct OverlayUiGates {
     pub act_annotate_highlight: ControlGate,
     pub act_annotate_thinking: ControlGate,
+    pub act_annotate_text: ControlGate,
+    pub act_annotate_arrow: ControlGate,
+    pub act_annotate_line: ControlGate,
+    pub act_annotate_step: ControlGate,
+    pub act_annotate_blur_rect: ControlGate,
+    pub act_move_frame: ControlGate,
     pub act_undo_annotation: ControlGate,
     pub act_redo_annotation: ControlGate,
     pub act_open_snip_ocr: ControlGate,
@@ -453,6 +469,12 @@ pub fn compute_overlay_ui_gates(inp: OverlayGateInput) -> OverlayUiGates {
         return OverlayUiGates {
             act_annotate_highlight: ControlGate::locked(msg),
             act_annotate_thinking: ControlGate::locked(msg),
+            act_annotate_text: ControlGate::locked(msg),
+            act_annotate_arrow: ControlGate::locked(msg),
+            act_annotate_line: ControlGate::locked(msg),
+            act_annotate_step: ControlGate::locked(msg),
+            act_annotate_blur_rect: ControlGate::locked(msg),
+            act_move_frame: ControlGate::locked(msg),
             act_undo_annotation: ControlGate::locked(msg),
             act_redo_annotation: ControlGate::locked(msg),
             act_open_snip_ocr: ControlGate::locked(msg),
@@ -468,6 +490,12 @@ pub fn compute_overlay_ui_gates(inp: OverlayGateInput) -> OverlayUiGates {
         return OverlayUiGates {
             act_annotate_highlight: ControlGate::locked(msg),
             act_annotate_thinking: ControlGate::locked(msg),
+            act_annotate_text: ControlGate::locked(msg),
+            act_annotate_arrow: ControlGate::locked(msg),
+            act_annotate_line: ControlGate::locked(msg),
+            act_annotate_step: ControlGate::locked(msg),
+            act_annotate_blur_rect: ControlGate::locked(msg),
+            act_move_frame: ControlGate::locked(msg),
             act_undo_annotation: ControlGate::locked(msg),
             act_redo_annotation: ControlGate::locked(msg),
             act_open_snip_ocr: ControlGate::locked(msg),
@@ -488,6 +516,42 @@ pub fn compute_overlay_ui_gates(inp: OverlayGateInput) -> OverlayUiGates {
         ControlGate::open_highlighted(t.tip_annotate_thinking(true))
     } else {
         ControlGate::open(t.tip_annotate_thinking(false))
+    };
+
+    let act_annotate_text = if inp.text_tool_active {
+        ControlGate::open_highlighted(t.tip_annotate_text(true))
+    } else {
+        ControlGate::open(t.tip_annotate_text(false))
+    };
+
+    let act_annotate_arrow = if inp.arrow_tool_active {
+        ControlGate::open_highlighted(t.tip_annotate_arrow(true))
+    } else {
+        ControlGate::open(t.tip_annotate_arrow(false))
+    };
+
+    let act_annotate_line = if inp.line_tool_active {
+        ControlGate::open_highlighted(t.tip_annotate_line(true))
+    } else {
+        ControlGate::open(t.tip_annotate_line(false))
+    };
+
+    let act_annotate_step = if inp.step_tool_active {
+        ControlGate::open_highlighted(t.tip_annotate_step(true))
+    } else {
+        ControlGate::open(t.tip_annotate_step(false))
+    };
+
+    let act_annotate_blur_rect = if inp.blur_rect_tool_active {
+        ControlGate::open_highlighted(t.tip_annotate_blur_rect(true))
+    } else {
+        ControlGate::open(t.tip_annotate_blur_rect(false))
+    };
+
+    let act_move_frame = if inp.move_frame_active {
+        ControlGate::open_highlighted(t.tip_move_frame(true))
+    } else {
+        ControlGate::open(t.tip_move_frame(false))
     };
 
     let act_undo_annotation = if inp.undo_count > 0 {
@@ -517,6 +581,12 @@ pub fn compute_overlay_ui_gates(inp: OverlayGateInput) -> OverlayUiGates {
     OverlayUiGates {
         act_annotate_highlight,
         act_annotate_thinking,
+        act_annotate_text,
+        act_annotate_arrow,
+        act_annotate_line,
+        act_annotate_step,
+        act_annotate_blur_rect,
+        act_move_frame,
         act_undo_annotation,
         act_redo_annotation,
         act_open_snip_ocr,
@@ -717,6 +787,12 @@ mod tests {
             handoff_busy: false,
             highlight_mode: 0,
             thinking_tool_active: false,
+            text_tool_active: false,
+            arrow_tool_active: false,
+            line_tool_active: false,
+            step_tool_active: false,
+            blur_rect_tool_active: false,
+            move_frame_active: false,
             undo_count: 0,
             redo_count: 0,
         });
@@ -737,6 +813,12 @@ mod tests {
             handoff_busy: false,
             highlight_mode: 2,
             thinking_tool_active: false,
+            text_tool_active: false,
+            arrow_tool_active: false,
+            line_tool_active: false,
+            step_tool_active: false,
+            blur_rect_tool_active: false,
+            move_frame_active: false,
             undo_count: 2,
             redo_count: 1,
         });

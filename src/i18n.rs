@@ -814,6 +814,13 @@ impl Tr {
         }
     }
 
+    pub fn row_note_font(self) -> &'static str {
+        match self.0 {
+            UiLang::Vi => "Font chữ ghi chú (Text)",
+            UiLang::En => "Annotation text font",
+        }
+    }
+
     pub fn row_start_with_windows(self) -> &'static str {
         match self.0 {
             UiLang::Vi => "Khởi động cùng Windows",
@@ -832,6 +839,27 @@ impl Tr {
         match self.0 {
             UiLang::Vi => "Thu nhỏ vào khay khi đóng cửa sổ",
             UiLang::En => "Minimize to tray when closing window",
+        }
+    }
+
+    pub fn row_auto_elevate_admin(self) -> &'static str {
+        match self.0 {
+            UiLang::Vi => "Tự nâng quyền Administrator khi mở",
+            UiLang::En => "Auto-elevate as Administrator on launch",
+        }
+    }
+
+    pub fn sub_auto_elevate_admin(self) -> &'static str {
+        match self.0 {
+            UiLang::Vi => "Tắt để gõ tiếng Việt UniKey bình thường; bật để bắt phím tắt trên cửa sổ Admin",
+            UiLang::En => "Off: UniKey Vietnamese typing works normally; On: capture hotkeys over Admin windows",
+        }
+    }
+
+    pub fn status_restart_for_admin(self) -> &'static str {
+        match self.0 {
+            UiLang::Vi => "Đã lưu — khởi động lại ứng dụng để áp dụng quyền mới",
+            UiLang::En => "Saved — restart the app to apply the privilege change",
         }
     }
 
@@ -1385,6 +1413,60 @@ impl Tr {
         }
     }
 
+    pub fn tip_annotate_text(self, active: bool) -> &'static str {
+        match (self.0, active) {
+            (UiLang::Vi, false) => "Ghi chữ trực tiếp (T)",
+            (UiLang::Vi, true) => "Chữ trực tiếp · Nhấp hoặc kéo để viết chữ lên ảnh",
+            (UiLang::En, false) => "Add text directly (T)",
+            (UiLang::En, true) => "Text · Click or drag to type directly on image",
+        }
+    }
+
+    pub fn tip_annotate_arrow(self, active: bool) -> &'static str {
+        match (self.0, active) {
+            (UiLang::Vi, false) => "Vẽ mũi tên chỉ điểm",
+            (UiLang::Vi, true) => "Mũi tên · Kéo từ điểm gốc tới điểm chỉ",
+            (UiLang::En, false) => "Draw arrow",
+            (UiLang::En, true) => "Arrow · Drag from tail to target",
+        }
+    }
+
+    pub fn tip_annotate_line(self, active: bool) -> &'static str {
+        match (self.0, active) {
+            (UiLang::Vi, false) => "Vẽ đường thẳng (Line)",
+            (UiLang::Vi, true) => "Đường thẳng · Kéo từ điểm đầu tới điểm cuối",
+            (UiLang::En, false) => "Draw line",
+            (UiLang::En, true) => "Line · Drag from start to end point",
+        }
+    }
+
+    pub fn tip_annotate_step(self, active: bool) -> &'static str {
+        match (self.0, active) {
+            (UiLang::Vi, false) => "Đánh số thứ tự (1, 2, 3...)",
+            (UiLang::Vi, true) => "Đánh số · Nhấp lên ảnh để đặt số thứ tự",
+            (UiLang::En, false) => "Step numbering (1, 2, 3...)",
+            (UiLang::En, true) => "Step · Click on image to place numbered badge",
+        }
+    }
+
+    pub fn tip_move_frame(self, active: bool) -> &'static str {
+        match (self.0, active) {
+            (UiLang::Vi, false) => "Di chuyển khung chụp",
+            (UiLang::Vi, true) => "Di chuyển khung · Kéo bên trong vùng chọn để dời khung",
+            (UiLang::En, false) => "Move capture frame",
+            (UiLang::En, true) => "Move frame · Drag inside selection to reposition",
+        }
+    }
+
+    pub fn tip_annotate_blur_rect(self, active: bool) -> &'static str {
+        match (self.0, active) {
+            (UiLang::Vi, false) => "Làm mờ vùng chọn (che thông tin riêng tư)",
+            (UiLang::Vi, true) => "Làm mờ · Kéo khoanh vùng cần che thông tin riêng tư",
+            (UiLang::En, false) => "Blur region (hide private info)",
+            (UiLang::En, true) => "Blur · Drag over private area to pixelate",
+        }
+    }
+
     pub fn tip_undo_annotation(self) -> &'static str {
         match self.0 {
             UiLang::Vi => "Hoàn tác (Ctrl+Z)",
@@ -1426,6 +1508,13 @@ impl Tr {
         match self.0 {
             UiLang::Vi => "Ghi chú",
             UiLang::En => "Note",
+        }
+    }
+
+    pub fn ov_btn_text(self) -> &'static str {
+        match self.0 {
+            UiLang::Vi => "Chữ",
+            UiLang::En => "Text",
         }
     }
 
@@ -1795,6 +1884,22 @@ mod tests {
                 t.sec_app_theme_and_lang(),
                 t.row_app_theme_mode(),
                 t.row_language(),
+                t.row_note_font(),
+                t.row_auto_elevate_admin(),
+                t.sub_auto_elevate_admin(),
+                t.status_restart_for_admin(),
+                t.tip_annotate_text(false),
+                t.tip_annotate_text(true),
+                t.tip_annotate_arrow(false),
+                t.tip_annotate_arrow(true),
+                t.tip_annotate_line(false),
+                t.tip_annotate_line(true),
+                t.tip_annotate_step(false),
+                t.tip_annotate_step(true),
+                t.tip_move_frame(false),
+                t.tip_move_frame(true),
+                t.tip_annotate_blur_rect(false),
+                t.tip_annotate_blur_rect(true),
                 t.row_start_with_windows(),
                 t.row_start_minimized(),
                 t.row_close_to_tray(),

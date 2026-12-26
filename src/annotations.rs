@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::{
     HDC, TRANSPARENT,
 };
 
-use crate::fluent_gfx::{make_fluent_text_font, Rgba};
+use crate::fluent_gfx::{make_fluent_text_font, make_named_text_font, Rgba};
 
 /// Công cụ ghi chú nhanh trên thanh hậu kỳ ảnh tĩnh (`OverlayPhase::AdjustingSelection`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -20,8 +20,20 @@ pub enum AnnotationTool {
     HighlightShape,
     /// Khoanh vẽ tay tự do (`FreehandStroke`) — kích hoạt khi nhấn nút `Khoanh` thêm 1 lần nữa.
     HighlightFreehand,
+    /// Vẽ đường thẳng (`Line`).
+    Line,
+    /// Vẽ mũi tên chỉ điểm (`Arrow`).
+    Arrow,
+    /// Đánh số thứ tự (`1`, `2`, `3`...).
+    StepNumber,
+    /// Làm mờ vùng chọn (`Mosaic / Pixelate`) để che thông tin riêng tư.
+    BlurRect,
+    /// Di chuyển toàn bộ khung vùng chọn (`selection_local`).
+    MoveFrame,
     /// Đám mây ghi chú `Thinking Box` kéo từ điểm đầu nhọn `tail_local`.
     ThinkingCloud,
+    /// Chữ ghi chú trực tiếp (`Text`) lên ảnh chụp (không khung nền, dùng font trong Cài đặt).
+    TextBox,
 }
 
 impl AnnotationTool {
@@ -31,6 +43,34 @@ impl AnnotationTool {
             AnnotationTool::HighlightFreehand => 2,
             _ => 0,
         }
+    }
+}
+
+/// Cỡ chữ mặc định & giới hạn cho `Thinking Box` và `Text`.
+pub const DEFAULT_THINKING_FONT_PX: u16 = 14;
+pub const DEFAULT_TEXT_FONT_PX: u16 = 16;
+pub const MIN_NOTE_FONT_PX: u16 = 10;
+pub const MAX_NOTE_FONT_PX: u16 = 72;
+
+/// 3 mức độ dày nét vẽ (`Mảnh`, `Trung bình`, `Đậm`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LineWeight {
+    Thin,
+    #[default]
+    Medium,
+    Thick,
+}
+
+impl LineWeight {
+    pub const ALL: [LineWeight; 3] = [LineWeight::Thin, LineWeight::Medium, LineWeight::Thick];
+
+    pub fn stroke_px(self, scale: f32) -> f32 {
+        let base = match self {
+            LineWeight::Thin => 2.0,
+            LineWeight::Medium => 3.5,
+            LineWeight::Thick => 6.0,
+        };
+        (base * scale).max(1.5)
     }
 }
 
@@ -65,16 +105,47 @@ pub enum AnnotationItem {
         rect_local: RECT,
         shape: HighlightShape,
         rgb: u32,
+        weight: LineWeight,
     },
     FreehandStroke {
         pts_local: Vec<POINT>,
         rgb: u32,
+        weight: LineWeight,
+    },
+    Line {
+        start_local: POINT,
+        end_local: POINT,
+        rgb: u32,
+        weight: LineWeight,
+    },
+    Arrow {
+        start_local: POINT,
+        end_local: POINT,
+        rgb: u32,
+        weight: LineWeight,
+    },
+    StepNumber {
+        center_local: POINT,
+        number: u32,
+        rgb: u32,
+    },
+    BlurRect {
+        rect_local: RECT,
+        weight: LineWeight,
     },
     ThinkingCloud {
         body_local: RECT,
         tail_local: POINT,
         style_idx: usize,
         text: String,
+        font_px: u16,
+    },
+    TextBox {
+        body_local: RECT,
+        rgb: u32,
+        text: String,
+        font_face: String,
+        font_px: u16,
     },
 }
 
@@ -150,6 +221,55 @@ impl AnnotationItem {
                     bottom: (body_local.bottom + puff_pad).max(tail_local.y + pad),
                 }
             }
+            AnnotationItem::TextBox { body_local, .. } => RECT {
+                left: body_local.left - pad,
+                top: body_local.top - pad,
+                right: body_local.right + pad,
+                bottom: body_local.bottom + pad,
+            },
+            AnnotationItem::Arrow {
+                start_local,
+                end_local,
+                weight,
+                ..
+            } => {
+                let head_pad = ((weight.stroke_px(scale) * 3.8).max(14.0 * scale)).ceil() as i32 + pad;
+                RECT {
+                    left: start_local.x.min(end_local.x) - head_pad,
+                    top: start_local.y.min(end_local.y) - head_pad,
+                    right: start_local.x.max(end_local.x) + head_pad,
+                    bottom: start_local.y.max(end_local.y) + head_pad,
+                }
+            }
+            AnnotationItem::Line {
+                start_local,
+                end_local,
+                weight,
+                ..
+            } => {
+                let line_pad = weight.stroke_px(scale).ceil() as i32 + pad;
+                RECT {
+                    left: start_local.x.min(end_local.x) - line_pad,
+                    top: start_local.y.min(end_local.y) - line_pad,
+                    right: start_local.x.max(end_local.x) + line_pad,
+                    bottom: start_local.y.max(end_local.y) + line_pad,
+                }
+            }
+            AnnotationItem::StepNumber { center_local, .. } => {
+                let r = ((14.0 * scale).round() as i32).max(12) + pad;
+                RECT {
+                    left: center_local.x - r,
+                    top: center_local.y - r,
+                    right: center_local.x + r,
+                    bottom: center_local.y + r,
+                }
+            }
+            AnnotationItem::BlurRect { rect_local, .. } => RECT {
+                left: rect_local.left - pad,
+                top: rect_local.top - pad,
+                right: rect_local.right + pad,
+                bottom: rect_local.bottom + pad,
+            },
         }
     }
 
@@ -179,6 +299,34 @@ impl AnnotationItem {
                     y: outer.top - c_off,
                 }
             }
+            AnnotationItem::TextBox { body_local, .. } => POINT {
+                x: body_local.right + off,
+                y: body_local.top - off,
+            },
+            AnnotationItem::Arrow {
+                start_local,
+                end_local,
+                ..
+            }
+            | AnnotationItem::Line {
+                start_local,
+                end_local,
+                ..
+            } => POINT {
+                x: start_local.x.max(end_local.x) + off * 2,
+                y: start_local.y.min(end_local.y) - off * 2,
+            },
+            AnnotationItem::StepNumber { center_local, .. } => {
+                let r = ((13.0 * scale).round() as i32).max(11);
+                POINT {
+                    x: center_local.x + r + off,
+                    y: center_local.y - r - off,
+                }
+            }
+            AnnotationItem::BlurRect { rect_local, .. } => POINT {
+                x: rect_local.right + off,
+                y: rect_local.top - off,
+            },
         }
     }
 
@@ -208,6 +356,37 @@ impl AnnotationItem {
                 tail_local.x += dx;
                 tail_local.y += dy;
             }
+            AnnotationItem::TextBox { body_local, .. } => {
+                body_local.left += dx;
+                body_local.right += dx;
+                body_local.top += dy;
+                body_local.bottom += dy;
+            }
+            AnnotationItem::Arrow {
+                start_local,
+                end_local,
+                ..
+            }
+            | AnnotationItem::Line {
+                start_local,
+                end_local,
+                ..
+            } => {
+                start_local.x += dx;
+                start_local.y += dy;
+                end_local.x += dx;
+                end_local.y += dy;
+            }
+            AnnotationItem::StepNumber { center_local, .. } => {
+                center_local.x += dx;
+                center_local.y += dy;
+            }
+            AnnotationItem::BlurRect { rect_local, .. } => {
+                rect_local.left += dx;
+                rect_local.right += dx;
+                rect_local.top += dy;
+                rect_local.bottom += dy;
+            }
         }
     }
 
@@ -230,7 +409,10 @@ impl AnnotationItem {
 
         match self {
             AnnotationItem::HighlightBox {
-                rect_local, shape, ..
+                rect_local,
+                shape,
+                weight,
+                ..
             } => {
                 if let Some(rh) = hit_test_frame_resize(pt, *rect_local, scale, is_selected) {
                     return Some(AnnotationHitKind::Resize(rh));
@@ -261,7 +443,7 @@ impl AnnotationItem {
                     }
                     HighlightShape::Ellipse => sdf_ellipse_approx(px, py, cx, cy, half_w, half_h),
                 };
-                let stroke_w = (3.0 * scale).max(2.4);
+                let stroke_w = weight.stroke_px(scale);
                 if d <= stroke_tol && d >= -(stroke_w + stroke_tol) {
                     Some(AnnotationHitKind::MoveBorder)
                 } else {
@@ -342,6 +524,98 @@ impl AnnotationItem {
                     } else {
                         Some(AnnotationHitKind::MoveBorder)
                     }
+                } else {
+                    None
+                }
+            }
+            AnnotationItem::TextBox { body_local, .. } => {
+                if let Some(rh) = hit_test_frame_resize(pt, *body_local, scale, is_selected) {
+                    return Some(AnnotationHitKind::Resize(rh));
+                }
+                let pad = ((6.0 * scale).round() as i32).max(5);
+                if pt.x < body_local.left - pad
+                    || pt.x > body_local.right + pad
+                    || pt.y < body_local.top - pad
+                    || pt.y > body_local.bottom + pad
+                {
+                    return None;
+                }
+                let inset = ((6.0 * scale).round() as i32).max(4);
+                let in_core = pt.x > body_local.left + inset
+                    && pt.x < body_local.right - inset
+                    && pt.y > body_local.top + inset
+                    && pt.y < body_local.bottom - inset;
+                if in_core {
+                    Some(AnnotationHitKind::EditTextInterior)
+                } else {
+                    Some(AnnotationHitKind::MoveBorder)
+                }
+            }
+            AnnotationItem::Arrow {
+                start_local,
+                end_local,
+                ..
+            }
+            | AnnotationItem::Line {
+                start_local,
+                end_local,
+                ..
+            } => {
+                if is_selected {
+                    if (pt.x - start_local.x).abs() <= tol + 2
+                        && (pt.y - start_local.y).abs() <= tol + 2
+                    {
+                        return Some(AnnotationHitKind::Resize(AnnotResizeHandle::TopLeft));
+                    }
+                    if (pt.x - end_local.x).abs() <= tol + 2
+                        && (pt.y - end_local.y).abs() <= tol + 2
+                    {
+                        return Some(AnnotationHitKind::Resize(AnnotResizeHandle::BottomRight));
+                    }
+                }
+                let hit_r2 = ((10.0 * scale).max(8.0)).powi(2);
+                let px = pt.x as f32;
+                let py = pt.y as f32;
+                let ax = start_local.x as f32;
+                let ay = start_local.y as f32;
+                let bx = end_local.x as f32;
+                let by = end_local.y as f32;
+                let sx = bx - ax;
+                let sy = by - ay;
+                let l2 = sx * sx + sy * sy;
+                let t = if l2 > 1e-4 {
+                    (((px - ax) * sx + (py - ay) * sy) / l2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let dx = px - (ax + sx * t);
+                let dy = py - (ay + sy * t);
+                if dx * dx + dy * dy <= hit_r2 {
+                    Some(AnnotationHitKind::MoveBorder)
+                } else {
+                    None
+                }
+            }
+            AnnotationItem::StepNumber { center_local, .. } => {
+                let r = (15.0 * scale).max(13.0);
+                let dx = (pt.x - center_local.x) as f32;
+                let dy = (pt.y - center_local.y) as f32;
+                if dx * dx + dy * dy <= r * r {
+                    Some(AnnotationHitKind::MoveBorder)
+                } else {
+                    None
+                }
+            }
+            AnnotationItem::BlurRect { rect_local, .. } => {
+                if let Some(rh) = hit_test_frame_resize(pt, *rect_local, scale, is_selected) {
+                    return Some(AnnotationHitKind::Resize(rh));
+                }
+                if pt.x >= rect_local.left
+                    && pt.x <= rect_local.right
+                    && pt.y >= rect_local.top
+                    && pt.y <= rect_local.bottom
+                {
+                    Some(AnnotationHitKind::MoveBorder)
                 } else {
                     None
                 }
@@ -479,10 +753,31 @@ enum SpriteCacheKey {
         h: i32,
         shape: HighlightShape,
         rgb: u32,
+        weight: LineWeight,
         scale_q: u32,
     },
     Freehand {
         rel_pts: Vec<POINT>,
+        rgb: u32,
+        weight: LineWeight,
+        scale_q: u32,
+    },
+    Arrow {
+        rel_dx: i32,
+        rel_dy: i32,
+        rgb: u32,
+        weight: LineWeight,
+        scale_q: u32,
+    },
+    Line {
+        rel_dx: i32,
+        rel_dy: i32,
+        rgb: u32,
+        weight: LineWeight,
+        scale_q: u32,
+    },
+    StepNumber {
+        number: u32,
         rgb: u32,
         scale_q: u32,
     },
@@ -492,6 +787,20 @@ enum SpriteCacheKey {
         rel_tail: POINT,
         style_idx: usize,
         text: String,
+        font_px: u16,
+        scale_q: u32,
+        is_editing: bool,
+        caret_on: bool,
+        sel_start: usize,
+        sel_end: usize,
+    },
+    TextBox {
+        body_w: i32,
+        body_h: i32,
+        rgb: u32,
+        text: String,
+        font_face: String,
+        font_px: u16,
         scale_q: u32,
         is_editing: bool,
         caret_on: bool,
@@ -538,12 +847,14 @@ fn build_sprite_key_and_anchor(
             rect_local,
             shape,
             rgb,
+            weight,
         } => (
             SpriteCacheKey::Highlight {
                 w: (rect_local.right - rect_local.left).max(0),
                 h: (rect_local.bottom - rect_local.top).max(0),
                 shape: *shape,
                 rgb: *rgb,
+                weight: *weight,
                 scale_q,
             },
             POINT {
@@ -551,12 +862,17 @@ fn build_sprite_key_and_anchor(
                 y: rect_local.top,
             },
         ),
-        AnnotationItem::FreehandStroke { pts_local, rgb } => {
+        AnnotationItem::FreehandStroke {
+            pts_local,
+            rgb,
+            weight,
+        } => {
             if pts_local.is_empty() {
                 return (
                     SpriteCacheKey::Freehand {
                         rel_pts: Vec::new(),
                         rgb: *rgb,
+                        weight: *weight,
                         scale_q,
                     },
                     POINT::default(),
@@ -574,6 +890,7 @@ fn build_sprite_key_and_anchor(
                 SpriteCacheKey::Freehand {
                     rel_pts,
                     rgb: *rgb,
+                    weight: *weight,
                     scale_q,
                 },
                 POINT { x: min_x, y: min_y },
@@ -584,6 +901,7 @@ fn build_sprite_key_and_anchor(
             tail_local,
             style_idx,
             text,
+            font_px,
         } => {
             let (is_editing, caret_on, sel_start, sel_end) = match edit_vis {
                 Some(ev) if ev.edit_idx == idx => {
@@ -601,6 +919,7 @@ fn build_sprite_key_and_anchor(
                     },
                     style_idx: *style_idx,
                     text: text.clone(),
+                    font_px: *font_px,
                     scale_q,
                     is_editing,
                     caret_on,
@@ -613,6 +932,95 @@ fn build_sprite_key_and_anchor(
                 },
             )
         }
+        AnnotationItem::TextBox {
+            body_local,
+            rgb,
+            text,
+            font_face,
+            font_px,
+        } => {
+            let (is_editing, caret_on, sel_start, sel_end) = match edit_vis {
+                Some(ev) if ev.edit_idx == idx => {
+                    (true, ev.caret_on, ev.sel_byte_start, ev.sel_byte_end)
+                }
+                _ => (false, false, 0, 0),
+            };
+            (
+                SpriteCacheKey::TextBox {
+                    body_w: (body_local.right - body_local.left).max(0),
+                    body_h: (body_local.bottom - body_local.top).max(0),
+                    rgb: *rgb,
+                    text: text.clone(),
+                    font_face: font_face.clone(),
+                    font_px: *font_px,
+                    scale_q,
+                    is_editing,
+                    caret_on,
+                    sel_start,
+                    sel_end,
+                },
+                POINT {
+                    x: body_local.left,
+                    y: body_local.top,
+                },
+            )
+        }
+        AnnotationItem::Arrow {
+            start_local,
+            end_local,
+            rgb,
+            weight,
+        } => (
+            SpriteCacheKey::Arrow {
+                rel_dx: end_local.x - start_local.x,
+                rel_dy: end_local.y - start_local.y,
+                rgb: *rgb,
+                weight: *weight,
+                scale_q,
+            },
+            *start_local,
+        ),
+        AnnotationItem::Line {
+            start_local,
+            end_local,
+            rgb,
+            weight,
+        } => (
+            SpriteCacheKey::Line {
+                rel_dx: end_local.x - start_local.x,
+                rel_dy: end_local.y - start_local.y,
+                rgb: *rgb,
+                weight: *weight,
+                scale_q,
+            },
+            *start_local,
+        ),
+        AnnotationItem::StepNumber {
+            center_local,
+            number,
+            rgb,
+        } => (
+            SpriteCacheKey::StepNumber {
+                number: *number,
+                rgb: *rgb,
+                scale_q,
+            },
+            *center_local,
+        ),
+        AnnotationItem::BlurRect { rect_local, .. } => (
+            SpriteCacheKey::Highlight {
+                w: 0,
+                h: 0,
+                shape: HighlightShape::RoundedRect,
+                rgb: 0,
+                weight: LineWeight::Thin,
+                scale_q,
+            },
+            POINT {
+                x: rect_local.left,
+                y: rect_local.top,
+            },
+        ),
     }
 }
 
@@ -639,6 +1047,7 @@ fn rasterize_item_to_sprite(
             rect_local,
             shape,
             rgb,
+            weight,
         } => {
             let rc = RECT {
                 left: rect_local.left + ox,
@@ -646,16 +1055,21 @@ fn rasterize_item_to_sprite(
                 right: rect_local.right + ox,
                 bottom: rect_local.bottom + oy,
             };
-            draw_highlight_shape_aa(&mut bgra, sw, sh, rc, *shape, *rgb, scale);
+            draw_highlight_shape_aa(&mut bgra, sw, sh, rc, *shape, *rgb, *weight, scale);
         }
-        AnnotationItem::FreehandStroke { pts_local, rgb } => {
-            draw_freehand_stroke_aa(&mut bgra, sw, sh, pts_local, ox, oy, *rgb, scale);
+        AnnotationItem::FreehandStroke {
+            pts_local,
+            rgb,
+            weight,
+        } => {
+            draw_freehand_stroke_aa(&mut bgra, sw, sh, pts_local, ox, oy, *rgb, *weight, scale);
         }
         AnnotationItem::ThinkingCloud {
             body_local,
             tail_local,
             style_idx,
             text,
+            font_px,
         } => {
             let body = RECT {
                 left: body_local.left + ox,
@@ -668,8 +1082,68 @@ fn rasterize_item_to_sprite(
                 y: tail_local.y + oy,
             };
             let item_edit = edit_vis.filter(|ev| ev.edit_idx == idx);
-            draw_thinking_cloud_aa(&mut bgra, sw, sh, body, tail, *style_idx, text, scale, item_edit);
+            draw_thinking_cloud_aa(&mut bgra, sw, sh, body, tail, *style_idx, text, *font_px, scale, item_edit);
         }
+        AnnotationItem::TextBox {
+            body_local,
+            rgb,
+            text,
+            font_face,
+            font_px,
+        } => {
+            let body = RECT {
+                left: body_local.left + ox,
+                top: body_local.top + oy,
+                right: body_local.right + ox,
+                bottom: body_local.bottom + oy,
+            };
+            let item_edit = edit_vis.filter(|ev| ev.edit_idx == idx);
+            draw_text_box_aa(&mut bgra, sw, sh, body, *rgb, text, font_face, *font_px, scale, item_edit);
+        }
+        AnnotationItem::Arrow {
+            start_local,
+            end_local,
+            rgb,
+            weight,
+        } => {
+            let sp = POINT {
+                x: start_local.x + ox,
+                y: start_local.y + oy,
+            };
+            let ep = POINT {
+                x: end_local.x + ox,
+                y: end_local.y + oy,
+            };
+            draw_arrow_aa(&mut bgra, sw, sh, sp, ep, *rgb, *weight, scale);
+        }
+        AnnotationItem::Line {
+            start_local,
+            end_local,
+            rgb,
+            weight,
+        } => {
+            let sp = POINT {
+                x: start_local.x + ox,
+                y: start_local.y + oy,
+            };
+            let ep = POINT {
+                x: end_local.x + ox,
+                y: end_local.y + oy,
+            };
+            draw_line_aa(&mut bgra, sw, sh, sp, ep, *rgb, *weight, scale);
+        }
+        AnnotationItem::StepNumber {
+            center_local,
+            number,
+            rgb,
+        } => {
+            let cp = POINT {
+                x: center_local.x + ox,
+                y: center_local.y + oy,
+            };
+            draw_step_number_aa(&mut bgra, sw, sh, cp, *number, *rgb, scale);
+        }
+        AnnotationItem::BlurRect { .. } => return None,
     }
 
     Some(CachedAnnotSprite {
@@ -1155,12 +1629,48 @@ unsafe fn font_line_height_gdi(hdc: HDC) -> i32 {
 }
 
 /// Đo chiều cao văn bản tự xuống dòng để tự động nới chiều cao đám mây `Thinking Box` khi người dùng gõ dài.
-pub fn measure_thinking_box_min_height(text: &str, body_w: i32, scale: f32) -> i32 {
+pub fn measure_thinking_box_min_height(
+    text: &str,
+    body_w: i32,
+    font_px: u16,
+    scale: f32,
+) -> i32 {
+    measure_box_min_height_with_font(text, body_w, None, font_px as f32, 10.0, 34.0, scale)
+}
+
+/// Đo chiều cao văn bản cho công cụ `Text` trực tiếp theo font đã chọn.
+pub fn measure_text_box_min_height(
+    text: &str,
+    body_w: i32,
+    font_face: &str,
+    font_px: u16,
+    scale: f32,
+) -> i32 {
+    measure_box_min_height_with_font(
+        text,
+        body_w,
+        Some(font_face),
+        font_px as f32,
+        6.0,
+        32.0,
+        scale,
+    )
+}
+
+fn measure_box_min_height_with_font(
+    text: &str,
+    body_w: i32,
+    font_face: Option<&str>,
+    base_font_px: f32,
+    base_pad_y: f32,
+    base_min_h: f32,
+    scale: f32,
+) -> i32 {
     let sc = |v: f32| (v * scale).round() as i32;
-    let pad_x = sc(14.0).max(10);
-    let pad_y = sc(10.0).max(7);
+    let pad_x = sc(if font_face.is_some() { 6.0 } else { 14.0 }).max(4);
+    let pad_y = sc(base_pad_y).max(4);
     let inner_w = (body_w - pad_x * 2).max(sc(40.0));
-    let min_h = sc(34.0).max(28);
+    let min_h = sc(base_min_h).max(26);
 
     if text.is_empty() {
         return min_h;
@@ -1169,7 +1679,11 @@ pub fn measure_thinking_box_min_height(text: &str, body_w: i32, scale: f32) -> i
     unsafe {
         let hdc_screen = GetDC(HWND::default());
         let hdc = CreateCompatibleDC(hdc_screen);
-        let font = make_fluent_text_font(sc(14.0).max(12), FW_SEMIBOLD.0 as i32);
+        let font_px = sc(base_font_px).max(12);
+        let font = match font_face {
+            Some(face) => make_named_text_font(face, font_px, FW_SEMIBOLD.0 as i32),
+            None => make_fluent_text_font(font_px, FW_SEMIBOLD.0 as i32),
+        };
         let old_f = SelectObject(hdc, font);
 
         let lines = layout_wrapped_lines(hdc, text, inner_w);
@@ -1331,6 +1845,117 @@ pub fn draw_freehand_wave_glyph(
             (7.5, 6., 6., 7.),
         ],
     );
+}
+
+/// Vẽ biểu tượng đường thẳng chéo (`/`) khử răng cưa trực tiếp lên nút thanh công cụ.
+pub fn draw_line_button_glyph(
+    buf: &mut [u8],
+    bw: i32,
+    bh: i32,
+    btn_rect: RECT,
+    scale: f32,
+    col: Rgba,
+) {
+    let cx = (btn_rect.left + btn_rect.right) / 2;
+    let cy = (btn_rect.top + btn_rect.bottom) / 2;
+    let off = (6.0 * scale).round() as i32;
+    let start = POINT { x: cx - off, y: cy + off };
+    let end = POINT { x: cx + off, y: cy - off };
+    let rgb = ((col.0 as u32) << 16) | ((col.1 as u32) << 8) | (col.2 as u32);
+    draw_line_aa(buf, bw, bh, start, end, rgb, LineWeight::Thin, (scale * 0.72).max(0.65));
+}
+
+/// Vẽ biểu tượng mũi tên chéo (`↗`) khử răng cưa trực tiếp lên nút thanh công cụ.
+pub fn draw_arrow_button_glyph(
+    buf: &mut [u8],
+    bw: i32,
+    bh: i32,
+    btn_rect: RECT,
+    scale: f32,
+    col: Rgba,
+) {
+    let cx = (btn_rect.left + btn_rect.right) / 2;
+    let cy = (btn_rect.top + btn_rect.bottom) / 2;
+    let off = (6.0 * scale).round() as i32;
+    let start = POINT { x: cx - off, y: cy + off };
+    let end = POINT { x: cx + off, y: cy - off };
+    let rgb = ((col.0 as u32) << 16) | ((col.1 as u32) << 8) | (col.2 as u32);
+    draw_arrow_aa(buf, bw, bh, start, end, rgb, LineWeight::Thin, (scale * 0.72).max(0.65));
+}
+
+/// Vẽ biểu tượng đánh số thứ tự (`①`) khử răng cưa trực tiếp lên nút thanh công cụ.
+pub fn draw_step_number_button_glyph(
+    buf: &mut [u8],
+    bw: i32,
+    bh: i32,
+    btn_rect: RECT,
+    scale: f32,
+    col: Rgba,
+) {
+    let cx = (btn_rect.left + btn_rect.right) / 2;
+    let cy = (btn_rect.top + btn_rect.bottom) / 2;
+    let radius = (8.0 * scale).max(6.5);
+    let gx0 = (cx - radius.ceil() as i32 - 2).max(0);
+    let gy0 = (cy - radius.ceil() as i32 - 2).max(0);
+    let gx1 = (cx + radius.ceil() as i32 + 2).min(bw);
+    let gy1 = (cy + radius.ceil() as i32 + 2).min(bh);
+    let stride = (bw as usize) * 4;
+    let fcx = cx as f32 + 0.5;
+    let fcy = cy as f32 + 0.5;
+    for y in gy0..gy1 {
+        let row = (y as usize) * stride;
+        let py = y as f32 + 0.5;
+        for x in gx0..gx1 {
+            let px = x as f32 + 0.5;
+            let d = ((px - fcx).powi(2) + (py - fcy).powi(2)).sqrt() - radius;
+            if d <= 0.75 {
+                let a = (0.75 - d).clamp(0.0, 1.0);
+                let off = row + (x as usize) * 4;
+                blend_rgba_over(&mut buf[off..off + 4], col, a);
+            }
+        }
+    }
+    let lum = (col.0 as u32 * 299 + col.1 as u32 * 587 + col.2 as u32 * 114) / 1000;
+    let txt_col = if lum > 140 { Rgba::rgb(24, 24, 28) } else { Rgba::rgb(255, 255, 255) };
+    let pad = (radius.ceil() as i32) - 1;
+    let rc = RECT { left: cx - pad, top: cy - pad, right: cx + pad, bottom: cy + pad };
+    composite_gdi_multiline_text_with_selection(
+        buf, bw, bh, rc, "1", txt_col, (scale * 0.78).max(0.7), Some("Arial"), 12.0, true, None,
+    );
+}
+
+/// Vẽ biểu tượng lưới caro làm mờ (`Mosaic / Blur`) khử răng cưa trực tiếp lên nút thanh công cụ.
+pub fn draw_blur_rect_button_glyph(
+    buf: &mut [u8],
+    bw: i32,
+    bh: i32,
+    btn_rect: RECT,
+    scale: f32,
+    col: Rgba,
+) {
+    let cx = (btn_rect.left + btn_rect.right) / 2;
+    let cy = (btn_rect.top + btn_rect.bottom) / 2;
+    let cell = ((4.5 * scale).round() as i32).max(4);
+    let total = cell * 3;
+    let x0 = cx - total / 2;
+    let y0 = cy - total / 2;
+    let stride = (bw as usize) * 4;
+    for r in 0..3 {
+        for c in 0..3 {
+            let alpha = if (r + c) % 2 == 0 { 1.0 } else { 0.32 };
+            let rx0 = (x0 + c * cell).max(0);
+            let ry0 = (y0 + r * cell).max(0);
+            let rx1 = (rx0 + cell).min(bw);
+            let ry1 = (ry0 + cell).min(bh);
+            for yy in ry0..ry1 {
+                let row = (yy as usize) * stride;
+                for xx in rx0..rx1 {
+                    let off = row + (xx as usize) * 4;
+                    blend_rgba_over(&mut buf[off..off + 4], col, alpha);
+                }
+            }
+        }
+    }
 }
 
 /// Vẽ biểu tượng thu nhỏ đám mây `Thinking Box` khử răng cưa SDF trực tiếp lên nút thanh công cụ.
@@ -1507,6 +2132,17 @@ pub fn render_annotations_cached_onto_bgra(
             continue;
         }
 
+        if let AnnotationItem::BlurRect { rect_local, weight } = item {
+            let shifted = RECT {
+                left: rect_local.left + offset_x,
+                top: rect_local.top + offset_y,
+                right: rect_local.right + offset_x,
+                bottom: rect_local.bottom + offset_y,
+            };
+            apply_mosaic_blur_rect_onto_bgra(buf, bw, bh, clip, shifted, *weight, scale);
+            continue;
+        }
+
         let (key, anchor) = build_sprite_key_and_anchor(item, scale, edit_vis, idx);
         let need_rebuild = match &cache.slots[idx] {
             Some(existing) => existing.key != key,
@@ -1537,6 +2173,78 @@ pub fn render_annotations_cached_onto_bgra(
                 actively_editing_this,
             );
         }
+    }
+}
+
+fn apply_mosaic_blur_rect_onto_bgra(
+    buf: &mut [u8],
+    bw: i32,
+    bh: i32,
+    clip: RECT,
+    rc: RECT,
+    weight: LineWeight,
+    scale: f32,
+) {
+    let rx0 = rc.left.max(0);
+    let ry0 = rc.top.max(0);
+    let rx1 = rc.right.min(bw);
+    let ry1 = rc.bottom.min(bh);
+    if rx1 <= rx0 || ry1 <= ry0 {
+        return;
+    }
+    let block = match weight {
+        LineWeight::Thin => ((6.0 * scale).round() as i32).max(5),
+        LineWeight::Medium => ((10.0 * scale).round() as i32).max(8),
+        LineWeight::Thick => ((16.0 * scale).round() as i32).max(12),
+    };
+    let stride = (bw as usize) * 4;
+    let mut cy = ry0;
+    while cy < ry1 {
+        let cy_end = (cy + block).min(ry1);
+        let wy0 = cy.max(clip.top);
+        let wy1 = cy_end.min(clip.bottom);
+        let mut cx = rx0;
+        while cx < rx1 {
+            let cx_end = (cx + block).min(rx1);
+            let wx0 = cx.max(clip.left);
+            let wx1 = cx_end.min(clip.right);
+            if wx1 > wx0 && wy1 > wy0 {
+                let mut sum_b: u64 = 0;
+                let mut sum_g: u64 = 0;
+                let mut sum_r: u64 = 0;
+                let mut sum_a: u64 = 0;
+                let mut cnt: u64 = 0;
+                for yy in cy..cy_end {
+                    let row = (yy as usize) * stride;
+                    for xx in cx..cx_end {
+                        let off = row + (xx as usize) * 4;
+                        sum_b += buf[off] as u64;
+                        sum_g += buf[off + 1] as u64;
+                        sum_r += buf[off + 2] as u64;
+                        sum_a += buf[off + 3] as u64;
+                        cnt += 1;
+                    }
+                }
+                if cnt > 0 {
+                    let avg_b = (sum_b / cnt) as u8;
+                    let avg_g = (sum_g / cnt) as u8;
+                    let avg_r = (sum_r / cnt) as u8;
+                    let avg_a = (sum_a / cnt) as u8;
+                    for yy in wy0..wy1 {
+                        let row = (yy as usize) * stride;
+                        for xx in wx0..wx1 {
+                            let off = row + (xx as usize) * 4;
+                            buf[off] = avg_b;
+                            buf[off + 1] = avg_g;
+                            buf[off + 2] = avg_r;
+                            buf[off + 3] = avg_a;
+                        }
+                    }
+                }
+            }
+            cx += block;
+        }
+        cy += block;
     }
 }
 
@@ -1577,6 +2285,7 @@ pub fn render_annotations_onto_bgra(
 
 /// Vẽ khung `Ô khoanh` với thuật toán **Hollow-Interior Span Skip**:
 /// Nhảy qua toàn bộ vùng ruột rỗng ở giữa trong `O(1)` (cắt giảm 95–98% số điểm ảnh phải tính SDF khi kéo ô khoanh lớn trên màn 4K!).
+#[allow(clippy::too_many_arguments)]
 fn draw_highlight_shape_aa(
     buf: &mut [u8],
     bw: i32,
@@ -1584,6 +2293,7 @@ fn draw_highlight_shape_aa(
     rc: RECT,
     shape: HighlightShape,
     rgb: u32,
+    weight: LineWeight,
     scale: f32,
 ) {
     let w = (rc.right - rc.left) as f32;
@@ -1602,7 +2312,7 @@ fn draw_highlight_shape_aa(
     let half_h = h * 0.5;
     let cx = (rc.left as f32) + half_w;
     let cy = (rc.top as f32) + half_h;
-    let stroke_w = (3.0 * scale).max(2.4);
+    let stroke_w = weight.stroke_px(scale);
     let corner_r = (8.0 * scale).min(half_w.min(half_h));
     let sh_spread = (4.0 * scale).max(3.0);
 
@@ -1694,6 +2404,7 @@ fn draw_highlight_shape_aa(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn draw_freehand_stroke_aa(
     buf: &mut [u8],
     bw: i32,
@@ -1702,6 +2413,7 @@ fn draw_freehand_stroke_aa(
     offset_x: i32,
     offset_y: i32,
     rgb: u32,
+    weight: LineWeight,
     scale: f32,
 ) {
     if pts_local.is_empty() {
@@ -1713,7 +2425,7 @@ fn draw_freehand_stroke_aa(
     let stroke_col = Rgba::rgb(cr, cg, cb);
     let shadow_col = Rgba::rgba(0, 0, 0, 64);
 
-    let half_r = ((3.0 * scale).max(2.4)) * 0.5;
+    let half_r = weight.stroke_px(scale) * 0.5;
     let sh_spread = (3.6 * scale).max(2.6);
     let reach = (half_r + sh_spread + 2.0).ceil() as i32;
 
@@ -1819,6 +2531,253 @@ fn draw_freehand_stroke_aa(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+fn draw_line_aa(
+    buf: &mut [u8],
+    bw: i32,
+    bh: i32,
+    start: POINT,
+    end: POINT,
+    rgb: u32,
+    weight: LineWeight,
+    scale: f32,
+) {
+    let half_r = weight.stroke_px(scale) * 0.5;
+    let sh_spread = (3.6 * scale).max(2.6);
+    let reach = (half_r + sh_spread + 2.0).ceil() as i32;
+    let gx0 = (start.x.min(end.x) - reach).max(0);
+    let gy0 = (start.y.min(end.y) - reach).max(0);
+    let gx1 = (start.x.max(end.x) + reach).min(bw);
+    let gy1 = (start.y.max(end.y) + reach).min(bh);
+
+    let stroke_col = Rgba::rgb(
+        ((rgb >> 16) & 0xFF) as u8,
+        ((rgb >> 8) & 0xFF) as u8,
+        (rgb & 0xFF) as u8,
+    );
+    let shadow_col = Rgba::rgba(0, 0, 0, 64);
+    let stride = (bw as usize) * 4;
+    let ax = start.x as f32;
+    let ay = start.y as f32;
+    let bx = end.x as f32;
+    let by = end.y as f32;
+    let sx = bx - ax;
+    let sy = by - ay;
+    let l2 = sx * sx + sy * sy;
+
+    for y in gy0..gy1 {
+        let row = (y as usize) * stride;
+        let py = (y as f32) + 0.5;
+        for x in gx0..gx1 {
+            let px = (x as f32) + 0.5;
+            let t = if l2 > 1e-4 {
+                (((px - ax) * sx + (py - ay) * sy) / l2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let ddx = px - (ax + sx * t);
+            let ddy = py - (ay + sy * t);
+            let d = (ddx * ddx + ddy * ddy).sqrt() - half_r;
+            if d > sh_spread + 1.0 {
+                continue;
+            }
+            let off = row + (x as usize) * 4;
+            if d > 0.7 {
+                let tt = (1.0 - (d / sh_spread)).clamp(0.0, 1.0);
+                blend_rgba_over(&mut buf[off..off + 4], shadow_col, tt * tt * 0.55);
+            } else {
+                let a = (0.75 - d).clamp(0.0, 1.0);
+                blend_rgba_over(&mut buf[off..off + 4], stroke_col, a);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_arrow_aa(
+    buf: &mut [u8],
+    bw: i32,
+    bh: i32,
+    start: POINT,
+    end: POINT,
+    rgb: u32,
+    weight: LineWeight,
+    scale: f32,
+) {
+    let dx = (end.x - start.x) as f32;
+    let dy = (end.y - start.y) as f32;
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 2.0 {
+        return;
+    }
+    let ux = dx / len;
+    let uy = dy / len;
+    let px_n = -uy;
+    let py_n = ux;
+
+    let stroke = weight.stroke_px(scale);
+    let half_r = stroke * 0.5;
+    let head_len = (stroke * 3.8).max(12.0 * scale).min(len * 0.72);
+    let head_half_w = head_len * 0.44;
+    let shaft_end_x = (end.x as f32) - ux * (head_len * 0.65);
+    let shaft_end_y = (end.y as f32) - uy * (head_len * 0.65);
+    let base_x = (end.x as f32) - ux * head_len;
+    let base_y = (end.y as f32) - uy * head_len;
+
+    let v0 = (end.x as f32, end.y as f32);
+    let v1 = (base_x + px_n * head_half_w, base_y + py_n * head_half_w);
+    let v2 = (base_x - px_n * head_half_w, base_y - py_n * head_half_w);
+
+    let sh_spread = (3.6 * scale).max(2.6);
+    let reach = (head_half_w.max(half_r) + sh_spread + 3.0).ceil() as i32;
+    let gx0 = (start.x.min(end.x) - reach).max(0);
+    let gy0 = (start.y.min(end.y) - reach).max(0);
+    let gx1 = (start.x.max(end.x) + reach).min(bw);
+    let gy1 = (start.y.max(end.y) + reach).min(bh);
+
+    let stroke_col = Rgba::rgb(
+        ((rgb >> 16) & 0xFF) as u8,
+        ((rgb >> 8) & 0xFF) as u8,
+        (rgb & 0xFF) as u8,
+    );
+    let shadow_col = Rgba::rgba(0, 0, 0, 64);
+    let stride = (bw as usize) * 4;
+
+    let sd_seg = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32| -> f32 {
+        let sx = bx - ax;
+        let sy = by - ay;
+        let l2 = sx * sx + sy * sy;
+        let t = if l2 > 1e-4 {
+            (((px - ax) * sx + (py - ay) * sy) / l2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let ddx = px - (ax + sx * t);
+        let ddy = py - (ay + sy * t);
+        (ddx * ddx + ddy * ddy).sqrt()
+    };
+
+    let sd_tri = |px: f32, py: f32| -> f32 {
+        let e0 = (v1.0 - v0.0, v1.1 - v0.1);
+        let e1 = (v2.0 - v1.0, v2.1 - v1.1);
+        let e2 = (v0.0 - v2.0, v0.1 - v2.1);
+        let d0 = sd_seg(px, py, v0.0, v0.1, v1.0, v1.1);
+        let d1 = sd_seg(px, py, v1.0, v1.1, v2.0, v2.1);
+        let d2 = sd_seg(px, py, v2.0, v2.1, v0.0, v0.1);
+        let min_d = d0.min(d1).min(d2);
+        let c0 = e0.0 * (py - v0.1) - e0.1 * (px - v0.0);
+        let c1 = e1.0 * (py - v1.1) - e1.1 * (px - v1.0);
+        let c2 = e2.0 * (py - v2.1) - e2.1 * (px - v2.0);
+        let inside = (c0 >= 0.0 && c1 >= 0.0 && c2 >= 0.0) || (c0 <= 0.0 && c1 <= 0.0 && c2 <= 0.0);
+        if inside { -min_d } else { min_d }
+    };
+
+    let ax = start.x as f32;
+    let ay = start.y as f32;
+    for y in gy0..gy1 {
+        let row = (y as usize) * stride;
+        let py = (y as f32) + 0.5;
+        for x in gx0..gx1 {
+            let px = (x as f32) + 0.5;
+            let d_shaft = sd_seg(px, py, ax, ay, shaft_end_x, shaft_end_y) - half_r;
+            let d_head = sd_tri(px, py);
+            let d = d_shaft.min(d_head);
+            if d > sh_spread + 1.0 {
+                continue;
+            }
+            let off = row + (x as usize) * 4;
+            if d > 0.7 {
+                let t = (1.0 - (d / sh_spread)).clamp(0.0, 1.0);
+                blend_rgba_over(&mut buf[off..off + 4], shadow_col, t * t * 0.55);
+            } else {
+                let a = (0.75 - d).clamp(0.0, 1.0);
+                blend_rgba_over(&mut buf[off..off + 4], stroke_col, a);
+            }
+        }
+    }
+}
+
+fn draw_step_number_aa(
+    buf: &mut [u8],
+    bw: i32,
+    bh: i32,
+    center: POINT,
+    number: u32,
+    rgb: u32,
+    scale: f32,
+) {
+    let radius = (13.0 * scale).max(11.0);
+    let border_w = (1.6 * scale).max(1.2);
+    let sh_spread = (3.5 * scale).max(2.5);
+    let reach = (radius + border_w + sh_spread + 2.0).ceil() as i32;
+    let gx0 = (center.x - reach).max(0);
+    let gy0 = (center.y - reach).max(0);
+    let gx1 = (center.x + reach).min(bw);
+    let gy1 = (center.y + reach).min(bh);
+
+    let fill_col = Rgba::rgb(
+        ((rgb >> 16) & 0xFF) as u8,
+        ((rgb >> 8) & 0xFF) as u8,
+        (rgb & 0xFF) as u8,
+    );
+    let border_col = Rgba::rgb(255, 255, 255);
+    let shadow_col = Rgba::rgba(0, 0, 0, 72);
+    let stride = (bw as usize) * 4;
+    let cx = center.x as f32 + 0.5;
+    let cy = center.y as f32 + 0.5;
+
+    for y in gy0..gy1 {
+        let row = (y as usize) * stride;
+        let py = y as f32 + 0.5;
+        for x in gx0..gx1 {
+            let px = x as f32 + 0.5;
+            let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+            let d_outer = dist - (radius + border_w);
+            if d_outer > sh_spread + 1.0 {
+                continue;
+            }
+            let off = row + (x as usize) * 4;
+            if d_outer > 0.7 {
+                let t = (1.0 - (d_outer / sh_spread)).clamp(0.0, 1.0);
+                blend_rgba_over(&mut buf[off..off + 4], shadow_col, t * t * 0.55);
+            } else {
+                let outer_a = (0.75 - d_outer).clamp(0.0, 1.0);
+                let inner_a = (0.75 - (dist - radius)).clamp(0.0, 1.0);
+                if outer_a > inner_a {
+                    blend_rgba_over(&mut buf[off..off + 4], border_col, outer_a - inner_a);
+                }
+                if inner_a > 0.0 {
+                    blend_rgba_over(&mut buf[off..off + 4], fill_col, inner_a);
+                }
+            }
+        }
+    }
+
+    let label = number.to_string();
+    let pad = (radius.ceil() as i32) - 1;
+    let txt_rc = RECT {
+        left: center.x - pad,
+        top: center.y - pad,
+        right: center.x + pad,
+        bottom: center.y + pad,
+    };
+    let font_px = if number >= 10 { 12.5 } else { 14.0 };
+    composite_gdi_multiline_text_with_selection(
+        buf,
+        bw,
+        bh,
+        txt_rc,
+        &label,
+        Rgba::rgb(255, 255, 255),
+        scale,
+        Some("Arial"),
+        font_px,
+        true,
+        None,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_thinking_cloud_aa(
     buf: &mut [u8],
     bw: i32,
@@ -1827,6 +2786,7 @@ fn draw_thinking_cloud_aa(
     tail: POINT,
     style_idx: usize,
     text: &str,
+    font_px: u16,
     scale: f32,
     edit_vis: Option<ThinkingEditVisual<'_>>,
 ) {
@@ -1931,6 +2891,9 @@ fn draw_thinking_cloud_aa(
                 ev.placeholder,
                 ph_col,
                 scale,
+                None,
+                font_px as f32,
+                true,
                 Some((0, 0, ev.caret_on, true)),
             );
         }
@@ -1950,11 +2913,82 @@ fn draw_thinking_cloud_aa(
         text,
         text_col,
         scale,
+        None,
+        font_px as f32,
+        true,
         sel_overlay,
     );
 }
 
-/// Vẽ văn bản đa dòng Unicode căn giữa kèm **vùng bôi xanh chọn chữ (`Ctrl + A` / `Shift + Mũi tên`)** và **thanh Caret chuẩn từng ký tự**,
+#[allow(clippy::too_many_arguments)]
+fn draw_text_box_aa(
+    buf: &mut [u8],
+    bw: i32,
+    bh: i32,
+    body: RECT,
+    rgb: u32,
+    text: &str,
+    font_face: &str,
+    font_px: u16,
+    scale: f32,
+    edit_vis: Option<ThinkingEditVisual<'_>>,
+) {
+    let sc = |v: f32| (v * scale).round() as i32;
+    let pad_x = sc(6.0).max(4);
+    let pad_y = sc(4.0).max(3);
+    let txt_rect = RECT {
+        left: body.left + pad_x,
+        top: body.top + pad_y,
+        right: body.right - pad_x,
+        bottom: body.bottom - pad_y,
+    };
+    let text_col = Rgba::rgb(
+        ((rgb >> 16) & 0xFF) as u8,
+        ((rgb >> 8) & 0xFF) as u8,
+        (rgb & 0xFF) as u8,
+    );
+
+    if text.is_empty() {
+        if let Some(ev) = edit_vis {
+            let ph_col = Rgba::rgba(text_col.0, text_col.1, text_col.2, 145);
+            composite_gdi_multiline_text_with_selection(
+                buf,
+                bw,
+                bh,
+                txt_rect,
+                ev.placeholder,
+                ph_col,
+                scale,
+                Some(font_face),
+                font_px as f32,
+                false,
+                Some((0, 0, ev.caret_on, true)),
+            );
+        }
+        return;
+    }
+
+    let sel_overlay = edit_vis.map(|ev| {
+        let s0 = ev.sel_byte_start.min(text.len());
+        let s1 = ev.sel_byte_end.min(text.len()).max(s0);
+        (s0, s1, ev.caret_on, false)
+    });
+    composite_gdi_multiline_text_with_selection(
+        buf,
+        bw,
+        bh,
+        txt_rect,
+        text,
+        text_col,
+        scale,
+        Some(font_face),
+        font_px as f32,
+        false,
+        sel_overlay,
+    );
+}
+
+/// Vẽ văn bản đa dòng Unicode (căn giữa hoặc căn trái) kèm **vùng bôi xanh chọn chữ (`Ctrl + A` / `Shift + Mũi tên`)** và **thanh Caret chuẩn từng ký tự**,
 /// kết xuất qua mặt nạ DIB chữ trắng-nền đen tách rời để bảo toàn 100% `alpha = 255` trên ảnh PNG 32-bit!
 #[allow(clippy::too_many_arguments)]
 fn composite_gdi_multiline_text_with_selection(
@@ -1965,6 +2999,9 @@ fn composite_gdi_multiline_text_with_selection(
     text: &str,
     col: Rgba,
     scale: f32,
+    font_face: Option<&str>,
+    base_font_px: f32,
+    center_align: bool,
     sel_caret: Option<(usize, usize, bool, bool)>, // (sel_start, sel_end, caret_on, is_placeholder)
 ) {
     if text.is_empty() && sel_caret.is_none() {
@@ -2012,8 +3049,11 @@ fn composite_gdi_multiline_text_with_selection(
 
         let hdc = CreateCompatibleDC(hdc_screen);
         let old_bm = SelectObject(hdc, hbm);
-        let font_px = ((14.0 * scale).round() as i32).max(12);
-        let font = make_fluent_text_font(font_px, FW_SEMIBOLD.0 as i32);
+        let font_px = ((base_font_px * scale).round() as i32).max(12);
+        let font = match font_face {
+            Some(face) => make_named_text_font(face, font_px, FW_SEMIBOLD.0 as i32),
+            None => make_fluent_text_font(font_px, FW_SEMIBOLD.0 as i32),
+        };
         let old_f = SelectObject(hdc, font);
         let _ = SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, COLORREF(0x00FF_FFFF));
@@ -2023,7 +3063,11 @@ fn composite_gdi_multiline_text_with_selection(
         let lines = layout_wrapped_lines(hdc, text, local_w);
         let line_h = font_line_height_gdi(hdc).max(14);
         let total_h = (lines.len().max(1) as i32) * line_h;
-        let v_offset = ((local_h - total_h) / 2).max(0);
+        let v_offset = if center_align {
+            ((local_h - total_h) / 2).max(0)
+        } else {
+            0
+        };
 
         // 1. Nếu đang có vùng chữ được bôi chọn (`Ctrl + A` hoặc `Shift + Mũi tên`), tô nền xanh Fluent phía dưới dòng chữ trước!
         if let Some((sel_s, sel_e, caret_on, is_placeholder)) = sel_caret {
@@ -2035,7 +3079,8 @@ fn composite_gdi_multiline_text_with_selection(
                     let ov_e = sel_e.min(le);
                     let line_has_newline_sel = ov_s == ov_e && sel_s <= ls && sel_e > le;
                     if ov_s < ov_e || line_has_newline_sel {
-                        let line_x = target_rc.left + ((local_w - lw) / 2).max(0);
+                        let align_off = if center_align { ((local_w - lw) / 2).max(0) } else { 0 };
+                        let line_x = target_rc.left + align_off;
                         let line_y = target_rc.top + v_offset + (li as i32) * line_h;
                         let pre_w = if ov_s > ls {
                             measure_str_px_gdi(hdc, &text[ls..ov_s])
@@ -2068,14 +3113,16 @@ fn composite_gdi_multiline_text_with_selection(
 
                 if is_placeholder {
                     let lw = lines.first().map(|l| l.2).unwrap_or(0);
-                    let lx = target_rc.left + ((local_w - lw) / 2).max(0) - caret_w - 2;
+                    let align_off = if center_align { ((local_w - lw) / 2).max(0) } else { 0 };
+                    let lx = target_rc.left + align_off - caret_w - 2;
                     let ly = target_rc.top + v_offset;
                     caret_pos = Some((lx.max(target_rc.left), ly));
                 } else {
                     for (li, &(ls, le, lw)) in lines.iter().enumerate() {
                         let is_last_line = li + 1 == lines.len();
                         if (sel_s >= ls && sel_s < le) || (sel_s == le && is_last_line) || (sel_s == le && text.as_bytes().get(le) == Some(&b'\n')) {
-                            let line_x = target_rc.left + ((local_w - lw) / 2).max(0);
+                            let align_off = if center_align { ((local_w - lw) / 2).max(0) } else { 0 };
+                            let line_x = target_rc.left + align_off;
                             let line_y = target_rc.top + v_offset + (li as i32) * line_h;
                             let pre_w = if sel_s > ls {
                                 measure_str_px_gdi(hdc, &text[ls..sel_s.min(le)])
@@ -2115,7 +3162,8 @@ fn composite_gdi_multiline_text_with_selection(
             if wide.is_empty() {
                 continue;
             }
-            let draw_x = (target_rc.left - clip_x0) + ((local_w - lw) / 2).max(0);
+            let align_off = if center_align { ((local_w - lw) / 2).max(0) } else { 0 };
+            let draw_x = (target_rc.left - clip_x0) + align_off;
             let draw_y = (target_rc.top - clip_y0) + v_offset + (li as i32) * line_h;
             let _ = TextOutW(hdc, draw_x, draw_y, &wide);
         }
@@ -2213,6 +3261,12 @@ fn draw_annotation_handles(
                 bottom: outer.bottom + offset_y,
             })
         }
+        AnnotationItem::TextBox { body_local, .. } => Some(RECT {
+            left: body_local.left + offset_x,
+            top: body_local.top + offset_y,
+            right: body_local.right + offset_x,
+            bottom: body_local.bottom + offset_y,
+        }),
         _ => None,
     };
     if let Some(rc) = sel_box {
@@ -2274,6 +3328,65 @@ fn draw_annotation_handles(
                 Rgba::rgb(245, 158, 11),
                 Rgba::rgb(255, 255, 255),
             );
+        }
+        AnnotationItem::TextBox { body_local, .. } => {
+            let l = body_local.left + offset_x;
+            let t = body_local.top + offset_y;
+            let r = body_local.right + offset_x;
+            let b = body_local.bottom + offset_y;
+            for (hx, hy) in [(l, t), (l, b), (r, b)] {
+                draw_dot(
+                    buf,
+                    hx,
+                    hy,
+                    Rgba::rgb(255, 255, 255),
+                    Rgba::rgb(0, 120, 212),
+                );
+            }
+        }
+        AnnotationItem::Arrow {
+            start_local,
+            end_local,
+            ..
+        }
+        | AnnotationItem::Line {
+            start_local,
+            end_local,
+            ..
+        } => {
+            for pt in [start_local, end_local] {
+                draw_dot(
+                    buf,
+                    pt.x + offset_x,
+                    pt.y + offset_y,
+                    Rgba::rgb(255, 255, 255),
+                    Rgba::rgb(0, 120, 212),
+                );
+            }
+        }
+        AnnotationItem::StepNumber { center_local, .. } => {
+            draw_dot(
+                buf,
+                center_local.x + offset_x,
+                center_local.y + offset_y,
+                Rgba::rgb(255, 255, 255),
+                Rgba::rgb(0, 120, 212),
+            );
+        }
+        AnnotationItem::BlurRect { rect_local, .. } => {
+            let l = rect_local.left + offset_x;
+            let t = rect_local.top + offset_y;
+            let r = rect_local.right + offset_x;
+            let b = rect_local.bottom + offset_y;
+            for (hx, hy) in [(l, t), (l, b), (r, b)] {
+                draw_dot(
+                    buf,
+                    hx,
+                    hy,
+                    Rgba::rgb(255, 255, 255),
+                    Rgba::rgb(0, 120, 212),
+                );
+            }
         }
     }
 
@@ -2407,6 +3520,7 @@ mod tests {
                 },
                 shape: HighlightShape::RoundedRect,
                 rgb: 0xEF4444,
+                weight: LineWeight::Medium,
             },
             AnnotationItem::FreehandStroke {
                 pts_local: smooth_freehand_points(&[
@@ -2415,6 +3529,7 @@ mod tests {
                     POINT { x: 85, y: 150 },
                 ]),
                 rgb: 0x10B981,
+                weight: LineWeight::Medium,
             },
             AnnotationItem::ThinkingCloud {
                 body_local: RECT {
@@ -2426,6 +3541,7 @@ mod tests {
                 tail_local: POINT { x: 135, y: 155 },
                 style_idx: 0,
                 text: "Kiểm tra tiếng Việt!".to_string(),
+                font_px: DEFAULT_THINKING_FONT_PX,
             },
         ];
 
@@ -2493,6 +3609,7 @@ mod tests {
             tail_local: POINT { x: 190, y: 215 },
             style_idx: 0,
             text: "Ghi chú".to_string(),
+            font_px: DEFAULT_THINKING_FONT_PX,
         };
 
         // Tâm hộp -> EditTextInterior

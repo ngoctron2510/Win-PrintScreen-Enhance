@@ -235,9 +235,9 @@ fn main() {
                 }
             }
 
-            // Mặc định mở ứng dụng là chạy với quyền Administrator (giống CrystalDiskInfo)
-            // để bắt trọn phím tắt chụp/quay ngay cả bên trong các cửa sổ Admin (CrystalDiskInfo, Task Manager, Regedit...)!
-            if !arg_already_retried_elev {
+            // Chỉ tự nâng quyền lên Administrator khi người dùng bật tùy chọn trong Cài đặt (`auto_elevate_admin`).
+            // Mặc định tắt (`false`) để bộ gõ tiếng Việt (UniKey) chạy ở tài khoản thường hoạt động bình thường!
+            if !arg_already_retried_elev && crate::config::load_config().auto_elevate_admin {
                 dismiss_explorer_appstarting_cursor();
                 let _ = relaunch_self_as_administrator(&args[1..]);
                 return;

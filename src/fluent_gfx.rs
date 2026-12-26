@@ -843,14 +843,18 @@ pub fn draw_win11_crop_handles(
 /// - `>= 18px` dùng `Segoe UI Variable Display`
 pub unsafe fn make_fluent_text_font(height_px: i32, weight: i32) -> HGDIOBJ {
     let face_name = if height_px <= 12 {
-        "Segoe UI Variable Small\0"
+        "Segoe UI Variable Small"
     } else if height_px >= 18 {
-        "Segoe UI Variable Display\0"
+        "Segoe UI Variable Display"
     } else {
-        "Segoe UI Variable Text\0"
+        "Segoe UI Variable Text"
     };
-    let face: Vec<u16> = face_name.encode_utf16().collect();
-    // WinUI 3 chỉ dùng chuẩn Regular (400) hoặc Semibold (600) để nét chữ cân đối nhất
+    make_named_text_font(face_name, height_px, weight)
+}
+
+/// Tạo font GDI theo tên font tùy chọn (ví dụ `"Arial"`, `"Segoe UI"`, `"Times New Roman"`).
+pub unsafe fn make_named_text_font(face_name: &str, height_px: i32, weight: i32) -> HGDIOBJ {
+    let face: Vec<u16> = face_name.encode_utf16().chain(std::iter::once(0)).collect();
     let clean_weight = if weight >= 550 { 600 } else { 400 };
     let hf = CreateFontW(
         -height_px,

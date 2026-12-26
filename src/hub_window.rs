@@ -57,7 +57,7 @@ use crate::capture_overlay::{
 use crate::config::{
     config_file_path, load_config, persist_bar_positions_only, save_config, AfterScreenshotAction,
     AfterSelection, AfterVideoAction, AppConfig, AppThemeMode, CaptureHotkeySlot, HotkeyBinding, HubTab,
-    PostCaptureTheme, SaveNameFormat, SmartBorderStyle, SnipMode, WindowCornerBg,
+    NoteFontFamily, PostCaptureTheme, SaveNameFormat, SmartBorderStyle, SnipMode, WindowCornerBg,
     CONFIG_REGISTRY_SUBKEY, HK_MOD_ALT, HK_MOD_CTRL, HK_MOD_SHIFT, SMART_BORDER_PRESETS,
 };
 use crate::fluent_gfx::{
@@ -154,6 +154,7 @@ enum HubDropdownKind {
     VideoSaveNameFormat,
     ThemeMode,
     Language,
+    NoteFont,
 }
 
 #[derive(Debug, Clone)]
@@ -167,6 +168,7 @@ struct HubDropdownItem {
     video_save_format: Option<SaveNameFormat>,
     theme_mode: Option<AppThemeMode>,
     app_lang: Option<AppLang>,
+    note_font: Option<NoteFontFamily>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,8 +222,10 @@ enum HubControlId {
     TglStartWithWindows,
     TglStartMinimized,
     TglCloseToTray,
+    TglAutoElevateAdmin,
     ComboThemeMode,
     ComboLanguage,
+    ComboNoteFont,
     BtnOpenConfigJson,
     BtnOpenConfigRegistry,
     BtnOpenGitHubRepo,
@@ -2220,7 +2224,7 @@ impl HubAppController {
                     value_subtext: String::new(),
                     right_reserve_px: 76,
                     is_section_header_only: false,
-                    show_bottom_divider: false,
+                    show_bottom_divider: true,
                 });
                 self.push_inline_toggle(
                     HubControlId::TglCloseToTray,
@@ -2229,6 +2233,30 @@ impl HubAppController {
                     cfg.close_to_tray,
                 );
                 ry += single_row_h;
+
+                let elev_h = self.sc(if compact { 48 } else { 52 });
+                let r4 = RECT {
+                    left: pane_left,
+                    top: ry,
+                    right: pane_right,
+                    bottom: ry + elev_h,
+                };
+                self.sheet_rows.push(SheetRowSpec {
+                    row_rect: r4,
+                    icon: "\u{EA18}",
+                    title: t.row_auto_elevate_admin().to_string(),
+                    value_subtext: t.sub_auto_elevate_admin().to_string(),
+                    right_reserve_px: 76,
+                    is_section_header_only: false,
+                    show_bottom_divider: false,
+                });
+                self.push_inline_toggle(
+                    HubControlId::TglAutoElevateAdmin,
+                    r4,
+                    g.tgl_auto_elevate_admin,
+                    cfg.auto_elevate_admin,
+                );
+                ry += elev_h;
 
                 self.section_cards.push(SectionCardSpec {
                     title: String::new(),
@@ -2296,7 +2324,7 @@ impl HubAppController {
                     value_subtext: String::new(),
                     right_reserve_px: 218,
                     is_section_header_only: false,
-                    show_bottom_divider: false,
+                    show_bottom_divider: true,
                 });
                 let dd_lg_y = (r_lg.top + r_lg.bottom - dd_h) / 2;
                 self.controls.push(HubHitControl {
@@ -2313,6 +2341,40 @@ impl HubAppController {
                     },
                     selected_or_checked: self.open_dropdown == Some(HubDropdownKind::Language),
                     label: cfg.language.dropdown_label(lang).to_string(),
+                    in_scroll_pane: true,
+                });
+                r2y += single_row_h;
+
+                let r_nf = RECT {
+                    left: pane_left,
+                    top: r2y,
+                    right: pane_right,
+                    bottom: r2y + single_row_h,
+                };
+                self.sheet_rows.push(SheetRowSpec {
+                    row_rect: r_nf,
+                    icon: "\u{E8D2}",
+                    title: t.row_note_font().to_string(),
+                    value_subtext: String::new(),
+                    right_reserve_px: 218,
+                    is_section_header_only: false,
+                    show_bottom_divider: false,
+                });
+                let dd_nf_y = (r_nf.top + r_nf.bottom - dd_h) / 2;
+                self.controls.push(HubHitControl {
+                    id: HubControlId::ComboNoteFont,
+                    hit_rect: RECT {
+                        left: r_nf.right - self.sc(16) - dd_w,
+                        top: dd_nf_y,
+                        right: r_nf.right - self.sc(16),
+                        bottom: dd_nf_y + dd_h,
+                    },
+                    gate: g.combo_note_font,
+                    visual: ControlVisualKind::DropdownComboBtn {
+                        icon: cfg.note_font.fluent_glyph(),
+                    },
+                    selected_or_checked: self.open_dropdown == Some(HubDropdownKind::NoteFont),
+                    label: cfg.note_font.label(lang).to_string(),
                     in_scroll_pane: true,
                 });
                 r2y += single_row_h;
@@ -2616,6 +2678,7 @@ impl HubAppController {
             HubDropdownKind::VideoSaveNameFormat => HubControlId::ComboVideoSaveNameFormat,
             HubDropdownKind::ThemeMode => HubControlId::ComboThemeMode,
             HubDropdownKind::Language => HubControlId::ComboLanguage,
+            HubDropdownKind::NoteFont => HubControlId::ComboNoteFont,
         };
 
         let Some(ctrl) = self.controls.iter().find(|c| c.id == anchor_id) else {
@@ -2636,6 +2699,7 @@ impl HubAppController {
             }
             HubDropdownKind::ThemeMode => AppThemeMode::ALL.len() as i32,
             HubDropdownKind::Language => AppLang::ALL.len() as i32,
+            HubDropdownKind::NoteFont => NoteFontFamily::ALL.len() as i32,
         };
         let pop_h = pad * 2 + item_h * count;
         let pop_left = (ctrl.hit_rect.right - pop_w)
@@ -2670,6 +2734,7 @@ impl HubAppController {
                         video_save_format: None,
                         theme_mode: None,
                         app_lang: None,
+                        note_font: None,
                     });
                 }
             }
@@ -2692,6 +2757,7 @@ impl HubAppController {
                         video_save_format: None,
                         theme_mode: None,
                         app_lang: None,
+                        note_font: None,
                     });
                 }
             }
@@ -2714,6 +2780,7 @@ impl HubAppController {
                         video_save_format: Some(sf),
                         theme_mode: None,
                         app_lang: None,
+                        note_font: None,
                     });
                 }
             }
@@ -2736,6 +2803,7 @@ impl HubAppController {
                         video_save_format: None,
                         theme_mode: Some(tm),
                         app_lang: None,
+                        note_font: None,
                     });
                 }
             }
@@ -2758,6 +2826,30 @@ impl HubAppController {
                         video_save_format: None,
                         theme_mode: None,
                         app_lang: Some(lg),
+                        note_font: None,
+                    });
+                }
+            }
+            HubDropdownKind::NoteFont => {
+                let cur = self.runtime.draft_config.note_font;
+                for (i, nf) in NoteFontFamily::ALL.iter().copied().enumerate() {
+                    let iy = pop_top + pad + (i as i32) * item_h;
+                    self.dropdown_items.push(HubDropdownItem {
+                        rect: RECT {
+                            left: pop_left + pad,
+                            top: iy,
+                            right: pop_left + pop_w - pad,
+                            bottom: iy + item_h,
+                        },
+                        icon: nf.fluent_glyph(),
+                        label: nf.label(lang).to_string(),
+                        selected: cur == nf,
+                        snip_mode: None,
+                        save_format: None,
+                        video_save_format: None,
+                        theme_mode: None,
+                        app_lang: None,
+                        note_font: Some(nf),
                     });
                 }
             }
@@ -3232,6 +3324,15 @@ impl HubAppController {
                 self.rebuild_control_layout();
                 self.invalidate();
             }
+            HubControlId::ComboNoteFont => {
+                if self.open_dropdown == Some(HubDropdownKind::NoteFont) {
+                    self.open_dropdown = None;
+                } else {
+                    self.open_dropdown = Some(HubDropdownKind::NoteFont);
+                }
+                self.rebuild_control_layout();
+                self.invalidate();
+            }
             HubControlId::SegFlowCaptureNow => {
                 self.open_dropdown = None;
                 self.runtime.draft_config.set_after_selection(AfterSelection::Capture);
@@ -3446,6 +3547,19 @@ impl HubAppController {
                 self.runtime.draft_config.close_to_tray =
                     !self.runtime.draft_config.close_to_tray;
                 self.commit_live_config_change();
+            }
+            HubControlId::TglAutoElevateAdmin => {
+                self.runtime.draft_config.auto_elevate_admin =
+                    !self.runtime.draft_config.auto_elevate_admin;
+                self.commit_live_config_change();
+                if self.runtime.saved_config.auto_elevate_admin
+                    != crate::win_integration::is_current_process_elevated()
+                {
+                    self.status_line_vi = Tr(self.current_ui_lang())
+                        .status_restart_for_admin()
+                        .to_string();
+                    self.invalidate();
+                }
             }
             HubControlId::BtnOpenConfigJson => {
                 self.open_config_json_in_explorer();
@@ -5573,6 +5687,9 @@ unsafe extern "system" fn hub_wnd_proc(
                     } else if let Some(lg) = chosen.app_lang {
                         app.runtime.draft_config.language = lg;
                         app.status_line_vi.clear();
+                        app.commit_live_config_change();
+                    } else if let Some(nf) = chosen.note_font {
+                        app.runtime.draft_config.note_font = nf;
                         app.commit_live_config_change();
                     }
                     return LRESULT(0);

@@ -65,6 +65,7 @@ fn item(i: i32) -> AnnotationItem {
         rect_local: rect(x, y, x + 110, y + 64),
         shape: HighlightShape::RoundedRect,
         rgb: i as u32,
+        weight: crate::annotations::LineWeight::Medium,
     }
 }
 

@@ -235,11 +235,28 @@ impl Photo {
             let mut items = s.annotations.clone();
             for item in &mut items {
                 match item {
-                    AnnotationItem::HighlightBox { rect_local, .. } => self.map_rect(rect_local),
+                    AnnotationItem::HighlightBox { rect_local, .. }
+                    | AnnotationItem::BlurRect { rect_local, .. } => self.map_rect(rect_local),
                     AnnotationItem::FreehandStroke { pts_local, .. } => {
                         for pt in pts_local {
                             *pt = self.native(*pt);
                         }
+                    }
+                    AnnotationItem::Line {
+                        start_local,
+                        end_local,
+                        ..
+                    }
+                    | AnnotationItem::Arrow {
+                        start_local,
+                        end_local,
+                        ..
+                    } => {
+                        *start_local = self.native(*start_local);
+                        *end_local = self.native(*end_local);
+                    }
+                    AnnotationItem::StepNumber { center_local, .. } => {
+                        *center_local = self.native(*center_local);
                     }
                     AnnotationItem::ThinkingCloud {
                         body_local,
@@ -249,6 +266,7 @@ impl Photo {
                         self.map_rect(body_local);
                         *tail_local = self.native(*tail_local);
                     }
+                    AnnotationItem::TextBox { body_local, .. } => self.map_rect(body_local),
                 }
             }
             let (dx, dy) = if ow > w as u32 && oh > h as u32 {

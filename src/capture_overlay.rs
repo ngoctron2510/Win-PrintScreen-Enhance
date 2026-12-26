@@ -45,12 +45,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::annotations::{
-    compute_thinking_body_from_tip_drag, draw_freehand_wave_glyph,
+    compute_thinking_body_from_tip_drag, draw_arrow_button_glyph, draw_blur_rect_button_glyph,
+    draw_freehand_wave_glyph, draw_line_button_glyph, draw_step_number_button_glyph,
     draw_thinking_cloud_button_glyph, draw_trash_delete_glyph, map_crlf_utf16_sel_to_lf_bytes,
-    measure_thinking_box_min_height, render_annotations_cached_onto_bgra,
-    render_annotations_onto_bgra, smooth_freehand_points, AnnotResizeHandle, AnnotationHitKind,
-    AnnotationItem, AnnotationRenderCache, AnnotationTool, HighlightShape, ThinkingEditVisual,
-    HIGHLIGHT_COLOR_PRESETS, THINKING_CLOUD_STYLES,
+    measure_text_box_min_height, measure_thinking_box_min_height,
+    render_annotations_cached_onto_bgra, render_annotations_onto_bgra, smooth_freehand_points,
+    AnnotResizeHandle, AnnotationHitKind, AnnotationItem, AnnotationRenderCache, AnnotationTool,
+    HighlightShape, LineWeight, ThinkingEditVisual, DEFAULT_TEXT_FONT_PX,
+    DEFAULT_THINKING_FONT_PX, HIGHLIGHT_COLOR_PRESETS, MAX_NOTE_FONT_PX, MIN_NOTE_FONT_PX,
+    THINKING_CLOUD_STYLES,
 };
 
 use crate::config::{
@@ -103,6 +106,7 @@ pub enum ResizeHandle {
     BottomLeft,
     Bottom,
     BottomRight,
+    Move,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,8 +120,12 @@ pub enum OverlayPhase {
     DraggingPostBar,
     MovingOrResizing(ResizeHandle),
     DrawingHighlight,
+    DrawingBlurRect,
     DrawingFreehand,
+    DrawingLine,
+    DrawingArrow,
     DrawingThinkingCloud,
+    DrawingTextBox,
     InteractingAnnotation {
         idx: usize,
         kind: AnnotationHitKind,
@@ -160,7 +168,13 @@ enum PostBarBtnId {
     Freehand,
     Palette,
     ToggleToolHighlight,
+    ToggleToolLine,
+    ToggleToolArrow,
     ToggleToolThinking,
+    ToggleToolText,
+    ToggleToolStepNumber,
+    ToggleToolBlurRect,
+    ToggleToolMoveFrame,
     UndoAnnotation,
     RedoAnnotation,
     OpenSnipOcr,
@@ -180,7 +194,9 @@ enum AnnotSubAction {
     SelectHighlightShape(HighlightShape),
     SelectHighlightFreehand,
     SelectHighlightColor(u32),
+    SelectLineWeight(LineWeight),
     SelectThinkingStyle(usize),
+    AdjustNoteFontSize(i16),
     DeleteSelectedAnnotation,
 }
 
@@ -393,7 +409,10 @@ pub struct OverlaySession {
     annot_tool: AnnotationTool,
     highlight_shape: HighlightShape,
     highlight_rgb: u32,
+    annot_line_weight: LineWeight,
     thinking_style_idx: usize,
+    thinking_font_px: u16,
+    text_font_px: u16,
     annotations: Vec<AnnotationItem>,
     history: AnnotationHistory,
     pending_pre_action_snapshot: Option<Vec<AnnotationItem>>,
@@ -621,7 +640,10 @@ impl OverlaySession {
                 annot_tool: AnnotationTool::None,
                 highlight_shape: HighlightShape::RoundedRect,
                 highlight_rgb: HIGHLIGHT_COLOR_PRESETS[0],
+                annot_line_weight: LineWeight::Medium,
                 thinking_style_idx: 0,
+                thinking_font_px: DEFAULT_THINKING_FONT_PX,
+                text_font_px: DEFAULT_TEXT_FONT_PX,
                 annotations: Vec::new(),
                 history: AnnotationHistory::default(),
                 pending_pre_action_snapshot: None,
@@ -993,8 +1015,12 @@ impl OverlaySession {
             OverlayPhase::AdjustingSelection
                 | OverlayPhase::DraggingPostBar
                 | OverlayPhase::DrawingHighlight
+                | OverlayPhase::DrawingBlurRect
                 | OverlayPhase::DrawingFreehand
+                | OverlayPhase::DrawingLine
+                | OverlayPhase::DrawingArrow
                 | OverlayPhase::DrawingThinkingCloud
+                | OverlayPhase::DrawingTextBox
                 | OverlayPhase::InteractingAnnotation { .. }
         ) {
             self.hovered_post_idx = None;
@@ -1029,6 +1055,12 @@ impl OverlaySession {
         let hl_active = hl_mode > 0;
         let is_freehand = hl_mode == 2;
         let thk_active = self.annot_tool == AnnotationTool::ThinkingCloud;
+        let txt_active = self.annot_tool == AnnotationTool::TextBox;
+        let arr_active = self.annot_tool == AnnotationTool::Arrow;
+        let lin_active = self.annot_tool == AnnotationTool::Line;
+        let stp_active = self.annot_tool == AnnotationTool::StepNumber;
+        let blr_active = self.annot_tool == AnnotationTool::BlurRect;
+        let mov_active = self.annot_tool == AnnotationTool::MoveFrame;
         let gates: OverlayUiGates = compute_overlay_ui_gates(OverlayGateInput {
             lang: self.lang,
             has_valid_selection: true,
@@ -1036,6 +1068,12 @@ impl OverlaySession {
             handoff_busy: false,
             highlight_mode: hl_mode,
             thinking_tool_active: thk_active,
+            text_tool_active: txt_active,
+            arrow_tool_active: arr_active,
+            line_tool_active: lin_active,
+            step_tool_active: stp_active,
+            blur_rect_tool_active: blr_active,
+            move_frame_active: mov_active,
             undo_count: self.history.undo_count(),
             redo_count: self.history.redo_count(),
         });
@@ -1242,16 +1280,18 @@ impl OverlaySession {
                 let div_gap = sc(7);
                 let lbl_hl = t.ov_btn_highlight(is_freehand);
                 let lbl_thk = t.ov_btn_thinking();
+                let lbl_txt = t.ov_btn_text();
                 let lbl_copy = t.ov_btn_copy();
                 let lbl_save = t.ov_btn_save();
                 let lbl_retake = t.ov_btn_retake();
 
-                let (w_hl, w_thk, w_copy, w_save, w_redo, w_open) = unsafe {
+                let (w_hl, w_thk, w_txt, w_copy, w_save, w_redo, w_open) = unsafe {
                     let hdc = GetDC(self.hwnd);
                     let f_txt = make_fluent_text_font(sc(13), FW_NORMAL.0 as i32);
                     let old = SelectObject(hdc, f_txt);
                     let hl = measure_text_px(hdc, lbl_hl) + sc(32);
                     let tk = measure_text_px(hdc, lbl_thk) + sc(32);
+                    let tx = measure_text_px(hdc, lbl_txt) + sc(32);
                     let c = measure_text_px(hdc, lbl_copy) + sc(34);
                     let sv = measure_text_px(hdc, lbl_save) + sc(34);
                     let rd = measure_text_px(hdc, lbl_retake) + sc(34);
@@ -1259,15 +1299,27 @@ impl OverlaySession {
                     SelectObject(hdc, old);
                     let _ = DeleteObject(f_txt);
                     let _ = ReleaseDC(self.hwnd, hdc);
-                    (hl, tk, c, sv, rd, op)
+                    (hl, tk, tx, c, sv, rd, op)
                 };
                 let close_d = sc(28);
                 let total_w = sc(6)
                     + grip_w
                     + sc(4)
+                    + icon_w
+                    + gap
                     + w_hl
                     + gap
+                    + icon_w
+                    + gap
+                    + icon_w
+                    + gap
                     + w_thk
+                    + gap
+                    + w_txt
+                    + gap
+                    + icon_w
+                    + gap
+                    + icon_w
                     + gap
                     + icon_w * 2
                     + gap
@@ -1305,6 +1357,22 @@ impl OverlaySession {
                 let mut x = self.post_grip_rect.right + sc(4);
 
                 self.post_buttons.push(PostBarBtnBox {
+                    id: PostBarBtnId::ToggleToolMoveFrame,
+                    rect: RECT {
+                        left: x,
+                        top: y0,
+                        right: x + icon_w,
+                        bottom: y1,
+                    },
+                    gate: gates.act_move_frame,
+                    visual: PostBtnVisual::MacGhostText,
+                    glyph: "\u{E7C2}",
+                    text: "",
+                    is_active_toggle: mov_active,
+                });
+                x += icon_w + gap;
+
+                self.post_buttons.push(PostBarBtnBox {
                     id: PostBarBtnId::ToggleToolHighlight,
                     rect: RECT {
                         left: x,
@@ -1321,6 +1389,38 @@ impl OverlaySession {
                 x += w_hl + gap;
 
                 self.post_buttons.push(PostBarBtnBox {
+                    id: PostBarBtnId::ToggleToolLine,
+                    rect: RECT {
+                        left: x,
+                        top: y0,
+                        right: x + icon_w,
+                        bottom: y1,
+                    },
+                    gate: gates.act_annotate_line,
+                    visual: PostBtnVisual::MacGhostText,
+                    glyph: "",
+                    text: "",
+                    is_active_toggle: lin_active,
+                });
+                x += icon_w + gap;
+
+                self.post_buttons.push(PostBarBtnBox {
+                    id: PostBarBtnId::ToggleToolArrow,
+                    rect: RECT {
+                        left: x,
+                        top: y0,
+                        right: x + icon_w,
+                        bottom: y1,
+                    },
+                    gate: gates.act_annotate_arrow,
+                    visual: PostBtnVisual::MacGhostText,
+                    glyph: "",
+                    text: "",
+                    is_active_toggle: arr_active,
+                });
+                x += icon_w + gap;
+
+                self.post_buttons.push(PostBarBtnBox {
                     id: PostBarBtnId::ToggleToolThinking,
                     rect: RECT {
                         left: x,
@@ -1335,6 +1435,54 @@ impl OverlaySession {
                     is_active_toggle: thk_active,
                 });
                 x += w_thk + gap;
+
+                self.post_buttons.push(PostBarBtnBox {
+                    id: PostBarBtnId::ToggleToolText,
+                    rect: RECT {
+                        left: x,
+                        top: y0,
+                        right: x + w_txt,
+                        bottom: y1,
+                    },
+                    gate: gates.act_annotate_text,
+                    visual: PostBtnVisual::MacGhostText,
+                    glyph: "\u{E8D2}",
+                    text: lbl_txt,
+                    is_active_toggle: txt_active,
+                });
+                x += w_txt + gap;
+
+                self.post_buttons.push(PostBarBtnBox {
+                    id: PostBarBtnId::ToggleToolStepNumber,
+                    rect: RECT {
+                        left: x,
+                        top: y0,
+                        right: x + icon_w,
+                        bottom: y1,
+                    },
+                    gate: gates.act_annotate_step,
+                    visual: PostBtnVisual::MacGhostText,
+                    glyph: "",
+                    text: "",
+                    is_active_toggle: stp_active,
+                });
+                x += icon_w + gap;
+
+                self.post_buttons.push(PostBarBtnBox {
+                    id: PostBarBtnId::ToggleToolBlurRect,
+                    rect: RECT {
+                        left: x,
+                        top: y0,
+                        right: x + icon_w,
+                        bottom: y1,
+                    },
+                    gate: gates.act_annotate_blur_rect,
+                    visual: PostBtnVisual::MacGhostText,
+                    glyph: "",
+                    text: "",
+                    is_active_toggle: blr_active,
+                });
+                x += icon_w + gap;
 
                 self.post_buttons.push(PostBarBtnBox {
                     id: PostBarBtnId::UndoAnnotation,
@@ -1461,7 +1609,7 @@ impl OverlaySession {
                 let close_d = sc(30);
                 let gap = sc(4);
                 let track_pad = sc(3);
-                let track_w = track_pad * 2 + circle_d * 7 + gap * 6;
+                let track_w = track_pad * 2 + circle_d * 13 + gap * 12;
 
                 let dim_str = format!("{}×{}", sel.right - sel.left, sel.bottom - sel.top);
                 let dim_w = unsafe {
@@ -1513,16 +1661,52 @@ impl OverlaySession {
                 let mut tx = x + track_pad;
                 for (id, gl, gate, act) in [
                     (
+                        PostBarBtnId::ToggleToolMoveFrame,
+                        "\u{E7C2}",
+                        gates.act_move_frame,
+                        mov_active,
+                    ),
+                    (
                         PostBarBtnId::ToggleToolHighlight,
                         "\u{F407}",
                         gates.act_annotate_highlight,
                         hl_active,
                     ),
                     (
+                        PostBarBtnId::ToggleToolLine,
+                        "",
+                        gates.act_annotate_line,
+                        lin_active,
+                    ),
+                    (
+                        PostBarBtnId::ToggleToolArrow,
+                        "",
+                        gates.act_annotate_arrow,
+                        arr_active,
+                    ),
+                    (
                         PostBarBtnId::ToggleToolThinking,
                         "\u{E8BD}",
                         gates.act_annotate_thinking,
                         thk_active,
+                    ),
+                    (
+                        PostBarBtnId::ToggleToolText,
+                        "\u{E8D2}",
+                        gates.act_annotate_text,
+                        txt_active,
+                    ),
+                    (
+                        PostBarBtnId::ToggleToolStepNumber,
+                        "",
+                        gates.act_annotate_step,
+                        stp_active,
+                    ),
+                    (
+                        PostBarBtnId::ToggleToolBlurRect,
+                        "",
+                        gates.act_annotate_blur_rect,
+                        blr_active,
                     ),
                     (
                         PostBarBtnId::UndoAnnotation,
@@ -1626,8 +1810,8 @@ impl OverlaySession {
                     + ocr_w
                     + div_gap * 2
                     + 1
-                    + icon_d * 4
-                    + gap * 3
+                    + icon_d * 10
+                    + gap * 9
                     + div_gap * 2
                     + 1
                     + icon_d * 4
@@ -1673,16 +1857,52 @@ impl OverlaySession {
 
                 for (id, gl, gate, act) in [
                     (
+                        PostBarBtnId::ToggleToolMoveFrame,
+                        "\u{E7C2}",
+                        gates.act_move_frame,
+                        mov_active,
+                    ),
+                    (
                         PostBarBtnId::ToggleToolHighlight,
                         "\u{F407}",
                         gates.act_annotate_highlight,
                         hl_active,
                     ),
                     (
+                        PostBarBtnId::ToggleToolLine,
+                        "",
+                        gates.act_annotate_line,
+                        lin_active,
+                    ),
+                    (
+                        PostBarBtnId::ToggleToolArrow,
+                        "",
+                        gates.act_annotate_arrow,
+                        arr_active,
+                    ),
+                    (
                         PostBarBtnId::ToggleToolThinking,
                         "\u{E8BD}",
                         gates.act_annotate_thinking,
                         thk_active,
+                    ),
+                    (
+                        PostBarBtnId::ToggleToolText,
+                        "\u{E8D2}",
+                        gates.act_annotate_text,
+                        txt_active,
+                    ),
+                    (
+                        PostBarBtnId::ToggleToolStepNumber,
+                        "",
+                        gates.act_annotate_step,
+                        stp_active,
+                    ),
+                    (
+                        PostBarBtnId::ToggleToolBlurRect,
+                        "",
+                        gates.act_annotate_blur_rect,
+                        blr_active,
                     ),
                     (
                         PostBarBtnId::UndoAnnotation,
@@ -1796,7 +2016,13 @@ impl OverlaySession {
             true
         } else if matches!(
             self.annot_tool,
-            AnnotationTool::HighlightShape | AnnotationTool::HighlightFreehand
+            AnnotationTool::HighlightShape
+                | AnnotationTool::HighlightFreehand
+                | AnnotationTool::Line
+                | AnnotationTool::Arrow
+                | AnnotationTool::TextBox
+                | AnnotationTool::StepNumber
+                | AnnotationTool::BlurRect
         ) {
             false
         } else if self.selected_annot_idx.is_some() {
@@ -1823,10 +2049,63 @@ impl OverlaySession {
             0
         };
 
-        let total_w = if show_thinking_palette || self.unified() {
-            pad_x * 2 + dot_sz * 4 + gap * 3 + del_extra
+        let selected_is_text = self
+            .selected_annot_idx
+            .and_then(|idx| self.annotations.get(idx))
+            .map(|it| matches!(it, AnnotationItem::TextBox { .. }))
+            .unwrap_or(false);
+        let is_text_palette = selected_is_text
+            || (self.selected_annot_idx.is_none() && self.annot_tool == AnnotationTool::TextBox);
+        let selected_is_step = self
+            .selected_annot_idx
+            .and_then(|idx| self.annotations.get(idx))
+            .map(|it| matches!(it, AnnotationItem::StepNumber { .. }))
+            .unwrap_or(false);
+        let is_color_only_palette = selected_is_text
+            || selected_is_step
+            || (self.selected_annot_idx.is_none()
+                && matches!(
+                    self.annot_tool,
+                    AnnotationTool::TextBox | AnnotationTool::StepNumber
+                ));
+        let selected_is_blur = self
+            .selected_annot_idx
+            .and_then(|idx| self.annotations.get(idx))
+            .map(|it| matches!(it, AnnotationItem::BlurRect { .. }))
+            .unwrap_or(false);
+        let is_blur_palette = selected_is_blur
+            || (self.selected_annot_idx.is_none() && self.annot_tool == AnnotationTool::BlurRect);
+        let show_line_weights = !show_thinking_palette && !is_color_only_palette;
+        let lw_extra = if show_line_weights {
+            if is_blur_palette {
+                shape_w * 3 + gap * 2
+            } else {
+                sc(5) + 1 + sc(5) + shape_w * 3 + gap * 2
+            }
         } else {
-            pad_x * 2 + shape_w * 3 + gap * 2 + sc(10) + 1 + dot_sz * 4 + gap * 3 + del_extra
+            0
+        };
+        let show_font_size_btns = show_thinking_palette || is_text_palette;
+        let font_sz_extra = if show_font_size_btns {
+            sc(5) + 1 + sc(5) + shape_w * 2 + gap
+        } else {
+            0
+        };
+
+        let total_w = if is_blur_palette {
+            pad_x * 2 + lw_extra + del_extra
+        } else if show_thinking_palette || self.unified() || is_color_only_palette {
+            pad_x * 2 + dot_sz * 4 + gap * 3 + lw_extra + font_sz_extra + del_extra
+        } else {
+            pad_x * 2
+                + shape_w * 3
+                + gap * 2
+                + sc(10)
+                + 1
+                + dot_sz * 4
+                + gap * 3
+                + lw_extra
+                + del_extra
         };
 
         let bar_cx = (self.post_bar_rect.left + self.post_bar_rect.right) / 2;
@@ -1889,10 +2168,14 @@ impl OverlaySession {
             let active_rgb = match selected_item {
                 Some(AnnotationItem::HighlightBox { rgb, .. }) => *rgb,
                 Some(AnnotationItem::FreehandStroke { rgb, .. }) => *rgb,
+                Some(AnnotationItem::Line { rgb, .. }) => *rgb,
+                Some(AnnotationItem::Arrow { rgb, .. }) => *rgb,
+                Some(AnnotationItem::TextBox { rgb, .. }) => *rgb,
+                Some(AnnotationItem::StepNumber { rgb, .. }) => *rgb,
                 _ => self.highlight_rgb,
             };
 
-            if !self.unified() {
+            if !self.unified() && !is_color_only_palette && !is_blur_palette {
                 for sh in [HighlightShape::RoundedRect, HighlightShape::Ellipse] {
                     self.annot_sub_buttons.push(AnnotSubBtnBox {
                         action: AnnotSubAction::SelectHighlightShape(sh),
@@ -1921,18 +2204,67 @@ impl OverlaySession {
                 x += 1 + sc(5);
 
             }
-            for rgb in HIGHLIGHT_COLOR_PRESETS {
+            if !is_blur_palette {
+                for rgb in HIGHLIGHT_COLOR_PRESETS {
+                    self.annot_sub_buttons.push(AnnotSubBtnBox {
+                        action: AnnotSubAction::SelectHighlightColor(rgb),
+                        rect: RECT {
+                            left: x,
+                            top: cy - dot_sz / 2,
+                            right: x + dot_sz,
+                            bottom: cy + dot_sz / 2,
+                        },
+                        selected: active_rgb == rgb,
+                    });
+                    x += dot_sz + gap;
+                }
+            }
+            if show_line_weights {
+                let active_lw = match selected_item {
+                    Some(AnnotationItem::HighlightBox { weight, .. })
+                    | Some(AnnotationItem::FreehandStroke { weight, .. })
+                    | Some(AnnotationItem::Line { weight, .. })
+                    | Some(AnnotationItem::Arrow { weight, .. })
+                    | Some(AnnotationItem::BlurRect { weight, .. }) => *weight,
+                    _ => self.annot_line_weight,
+                };
+                if !is_blur_palette {
+                    x = x - gap + sc(5);
+                    self.annot_sub_divider_x = x;
+                    x += 1 + sc(5);
+                }
+                for lw in LineWeight::ALL {
+                    self.annot_sub_buttons.push(AnnotSubBtnBox {
+                        action: AnnotSubAction::SelectLineWeight(lw),
+                        rect: RECT {
+                            left: x,
+                            top: cy - sc(12),
+                            right: x + shape_w,
+                            bottom: cy + sc(12),
+                        },
+                        selected: active_lw == lw,
+                    });
+                    x += shape_w + gap;
+                }
+            }
+        }
+
+        if show_font_size_btns {
+            x = x - gap + sc(5);
+            self.annot_sub_divider_x = x;
+            x += 1 + sc(5);
+            for delta_px in [-2i16, 2i16] {
                 self.annot_sub_buttons.push(AnnotSubBtnBox {
-                    action: AnnotSubAction::SelectHighlightColor(rgb),
+                    action: AnnotSubAction::AdjustNoteFontSize(delta_px),
                     rect: RECT {
                         left: x,
-                        top: cy - dot_sz / 2,
-                        right: x + dot_sz,
-                        bottom: cy + dot_sz / 2,
+                        top: cy - sc(12),
+                        right: x + shape_w,
+                        bottom: cy + sc(12),
                     },
-                    selected: active_rgb == rgb,
+                    selected: false,
                 });
-                x += dot_sz + gap;
+                x += shape_w + gap;
             }
         }
 
@@ -2102,8 +2434,10 @@ impl OverlaySession {
         if self.pending_pre_action_snapshot.is_none() {
             self.pending_pre_action_snapshot = Some(self.annotations.clone());
         }
-        let Some(AnnotationItem::ThinkingCloud { text, .. }) = self.annotations.get(idx) else {
-            return;
+        let text = match self.annotations.get(idx) {
+            Some(AnnotationItem::ThinkingCloud { text, .. })
+            | Some(AnnotationItem::TextBox { text, .. }) => text,
+            _ => return,
         };
         let norm_len = text.len();
         let initial_txt = text.replace('\n', "\r\n");
@@ -2182,20 +2516,45 @@ impl OverlaySession {
         let mut new_bounds = RECT::default();
         if let Some(item) = self.annotations.get_mut(eidx) {
             old_bounds = item.visual_bounds_local(scale);
-            if let AnnotationItem::ThinkingCloud {
-                body_local, text, ..
-            } = item
-            {
-                let text_changed = *text != normalized;
-                if text_changed {
-                    *text = normalized;
-                    let body_w = (body_local.right - body_local.left).max(60);
-                    let cur_h = (body_local.bottom - body_local.top).max(36);
-                    let needed_h = measure_thinking_box_min_height(text, body_w, scale);
-                    if needed_h > cur_h {
-                        body_local.bottom = (body_local.top + needed_h).min(self.vh - 4);
+            match item {
+                AnnotationItem::ThinkingCloud {
+                    body_local,
+                    text,
+                    font_px,
+                    ..
+                } => {
+                    let text_changed = *text != normalized;
+                    if text_changed {
+                        *text = normalized;
+                        let body_w = (body_local.right - body_local.left).max(60);
+                        let cur_h = (body_local.bottom - body_local.top).max(36);
+                        let needed_h =
+                            measure_thinking_box_min_height(text, body_w, *font_px, scale);
+                        if needed_h > cur_h {
+                            body_local.bottom = (body_local.top + needed_h).min(self.vh - 4);
+                        }
                     }
                 }
+                AnnotationItem::TextBox {
+                    body_local,
+                    text,
+                    font_face,
+                    font_px,
+                    ..
+                } => {
+                    let text_changed = *text != normalized;
+                    if text_changed {
+                        *text = normalized;
+                        let body_w = (body_local.right - body_local.left).max(60);
+                        let cur_h = (body_local.bottom - body_local.top).max(32);
+                        let needed_h =
+                            measure_text_box_min_height(text, body_w, font_face, *font_px, scale);
+                        if needed_h > cur_h {
+                            body_local.bottom = (body_local.top + needed_h).min(self.vh - 4);
+                        }
+                    }
+                }
+                _ => {}
             }
             new_bounds = item.visual_bounds_local(scale);
         }
@@ -2242,12 +2601,123 @@ impl OverlaySession {
         self.invalidate_full();
     }
 
+    fn adjust_note_font_size(&mut self, delta_px: i16) {
+        let target_idx = self
+            .editing_annot_idx
+            .or(self.selected_annot_idx)
+            .or_else(|| {
+                let pt = self.cursor_local;
+                self.annotations.iter().rposition(|it| {
+                    matches!(
+                        it,
+                        AnnotationItem::ThinkingCloud { .. } | AnnotationItem::TextBox { .. }
+                    ) && it
+                        .hit_test_with_selection(pt, self.post_bar_scale, false)
+                        .is_some()
+                })
+            });
+
+        let Some(idx) = target_idx else {
+            if self.annot_tool == AnnotationTool::ThinkingCloud {
+                self.thinking_font_px = ((self.thinking_font_px as i16) + delta_px)
+                    .clamp(MIN_NOTE_FONT_PX as i16, MAX_NOTE_FONT_PX as i16)
+                    as u16;
+            } else if self.annot_tool == AnnotationTool::TextBox {
+                self.text_font_px = ((self.text_font_px as i16) + delta_px)
+                    .clamp(MIN_NOTE_FONT_PX as i16, MAX_NOTE_FONT_PX as i16)
+                    as u16;
+            }
+            return;
+        };
+
+        let is_note = matches!(
+            self.annotations.get(idx),
+            Some(AnnotationItem::ThinkingCloud { .. } | AnnotationItem::TextBox { .. })
+        );
+        if !is_note {
+            return;
+        }
+
+        let before = self.annotations.clone();
+        let scale = self.post_bar_scale;
+        let vh = self.vh;
+        let mut changed = false;
+
+        if let Some(item) = self.annotations.get_mut(idx) {
+            match item {
+                AnnotationItem::ThinkingCloud {
+                    body_local,
+                    text,
+                    font_px,
+                    ..
+                } => {
+                    let next = ((*font_px as i16) + delta_px)
+                        .clamp(MIN_NOTE_FONT_PX as i16, MAX_NOTE_FONT_PX as i16)
+                        as u16;
+                    if next != *font_px {
+                        *font_px = next;
+                        self.thinking_font_px = next;
+                        let body_w = (body_local.right - body_local.left).max(60);
+                        let needed_h =
+                            measure_thinking_box_min_height(text, body_w, *font_px, scale);
+                        if needed_h > (body_local.bottom - body_local.top) {
+                            body_local.bottom = (body_local.top + needed_h).min(vh - 4);
+                        }
+                        changed = true;
+                    }
+                }
+                AnnotationItem::TextBox {
+                    body_local,
+                    text,
+                    font_face,
+                    font_px,
+                    ..
+                } => {
+                    let next = ((*font_px as i16) + delta_px)
+                        .clamp(MIN_NOTE_FONT_PX as i16, MAX_NOTE_FONT_PX as i16)
+                        as u16;
+                    if next != *font_px {
+                        *font_px = next;
+                        self.text_font_px = next;
+                        let body_w = (body_local.right - body_local.left).max(60);
+                        let needed_h =
+                            measure_text_box_min_height(text, body_w, font_face, *font_px, scale);
+                        if needed_h > (body_local.bottom - body_local.top) {
+                            body_local.bottom = (body_local.top + needed_h).min(vh - 4);
+                        }
+                        changed = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if changed {
+            if self.editing_annot_idx != Some(idx) {
+                self.push_undo_snapshot(before);
+            }
+            self.schedule_adjust_clipboard_sync();
+            self.invalidate_full();
+        }
+    }
+
     fn handle_annot_sub_click(&mut self, action: AnnotSubAction) {
         self.palette_open = false;
         self.restart_guide();
         if action == AnnotSubAction::DeleteSelectedAnnotation {
             if let Some(sidx) = self.selected_annot_idx {
                 self.delete_annotation_at(sidx);
+            }
+            return;
+        }
+        if let AnnotSubAction::AdjustNoteFontSize(delta_px) = action {
+            self.adjust_note_font_size(delta_px);
+            if self.editing_annot_idx.is_some() {
+                unsafe {
+                    if !self.text_edit_hwnd.0.is_null() {
+                        let _ = SetFocus(self.text_edit_hwnd);
+                    }
+                }
             }
             return;
         }
@@ -2301,8 +2771,27 @@ impl OverlaySession {
                 if let Some(sidx) = self.selected_annot_idx {
                     match self.annotations.get_mut(sidx) {
                         Some(AnnotationItem::HighlightBox { rgb, .. })
-                        | Some(AnnotationItem::FreehandStroke { rgb, .. }) => {
+                        | Some(AnnotationItem::FreehandStroke { rgb, .. })
+                        | Some(AnnotationItem::Line { rgb, .. })
+                        | Some(AnnotationItem::Arrow { rgb, .. })
+                        | Some(AnnotationItem::TextBox { rgb, .. })
+                        | Some(AnnotationItem::StepNumber { rgb, .. }) => {
                             *rgb = rgb_val;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            AnnotSubAction::SelectLineWeight(lw) => {
+                self.annot_line_weight = lw;
+                if let Some(sidx) = self.selected_annot_idx {
+                    match self.annotations.get_mut(sidx) {
+                        Some(AnnotationItem::HighlightBox { weight, .. })
+                        | Some(AnnotationItem::FreehandStroke { weight, .. })
+                        | Some(AnnotationItem::Line { weight, .. })
+                        | Some(AnnotationItem::Arrow { weight, .. })
+                        | Some(AnnotationItem::BlurRect { weight, .. }) => {
+                            *weight = lw;
                         }
                         _ => {}
                     }
@@ -2318,7 +2807,7 @@ impl OverlaySession {
                     }
                 }
             }
-            AnnotSubAction::DeleteSelectedAnnotation => {}
+            AnnotSubAction::DeleteSelectedAnnotation | AnnotSubAction::AdjustNoteFontSize(_) => {}
         }
         self.push_undo_snapshot(before);
         self.rebuild_post_bar_layout();
@@ -2887,7 +3376,8 @@ impl OverlaySession {
                         }
                         self.selected_annot_idx = Some(idx);
                         match &self.annotations[idx] {
-                            AnnotationItem::HighlightBox { rect_local, .. } => {
+                            AnnotationItem::HighlightBox { rect_local, .. }
+                            | AnnotationItem::BlurRect { rect_local, .. } => {
                                 self.annot_drag_origin_rect = *rect_local;
                                 self.annot_drag_origin_tail = POINT::default();
                                 self.annot_drag_origin_pts.clear();
@@ -2904,6 +3394,35 @@ impl OverlaySession {
                             } => {
                                 self.annot_drag_origin_rect = *body_local;
                                 self.annot_drag_origin_tail = *tail_local;
+                                self.annot_drag_origin_pts.clear();
+                            }
+                            AnnotationItem::TextBox { body_local, .. } => {
+                                self.annot_drag_origin_rect = *body_local;
+                                self.annot_drag_origin_tail = POINT::default();
+                                self.annot_drag_origin_pts.clear();
+                            }
+                            AnnotationItem::Arrow {
+                                start_local,
+                                end_local,
+                                ..
+                            }
+                            | AnnotationItem::Line {
+                                start_local,
+                                end_local,
+                                ..
+                            } => {
+                                self.annot_drag_origin_rect = RECT {
+                                    left: start_local.x,
+                                    top: start_local.y,
+                                    right: 0,
+                                    bottom: 0,
+                                };
+                                self.annot_drag_origin_tail = *end_local;
+                                self.annot_drag_origin_pts.clear();
+                            }
+                            AnnotationItem::StepNumber { center_local, .. } => {
+                                self.annot_drag_origin_rect = RECT::default();
+                                self.annot_drag_origin_tail = *center_local;
                                 self.annot_drag_origin_pts.clear();
                             }
                         }
@@ -2951,6 +3470,22 @@ impl OverlaySession {
             }
 
             if !self.video_mode {
+                if self.annot_tool == AnnotationTool::MoveFrame {
+                    if let Some(sel) = self.selection_local {
+                        if pt_in_rect(pt, &sel) {
+                            self.selected_annot_idx = None;
+                            self.drag_start_sel = sel;
+                            self.phase = OverlayPhase::MovingOrResizing(ResizeHandle::Move);
+                            unsafe {
+                                SetCapture(self.hwnd);
+                            }
+                            self.rebuild_post_bar_layout();
+                            self.invalidate_full();
+                            return;
+                        }
+                    }
+                }
+
                 // Chế độ 1 (mặc định ngay sau khi chụp): Khoanh khung chữ nhật bo góc / elip!
                 if self.annot_tool == AnnotationTool::HighlightShape {
                     self.pending_pre_action_snapshot = Some(self.annotations.clone());
@@ -2964,6 +3499,7 @@ impl OverlaySession {
                         },
                         shape: self.highlight_shape,
                         rgb: self.highlight_rgb,
+                        weight: self.annot_line_weight,
                     });
                     self.phase = OverlayPhase::DrawingHighlight;
                     unsafe {
@@ -2981,8 +3517,122 @@ impl OverlaySession {
                     self.annotations.push(AnnotationItem::FreehandStroke {
                         pts_local: vec![pt],
                         rgb: self.highlight_rgb,
+                        weight: self.annot_line_weight,
                     });
                     self.phase = OverlayPhase::DrawingFreehand;
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.rebuild_post_bar_layout();
+                    self.invalidate_full();
+                    return;
+                }
+
+                if self.annot_tool == AnnotationTool::Line {
+                    self.pending_pre_action_snapshot = Some(self.annotations.clone());
+                    self.selected_annot_idx = None;
+                    self.annotations.push(AnnotationItem::Line {
+                        start_local: pt,
+                        end_local: pt,
+                        rgb: self.highlight_rgb,
+                        weight: self.annot_line_weight,
+                    });
+                    self.phase = OverlayPhase::DrawingLine;
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.rebuild_post_bar_layout();
+                    self.invalidate_full();
+                    return;
+                }
+
+                if self.annot_tool == AnnotationTool::Arrow {
+                    self.pending_pre_action_snapshot = Some(self.annotations.clone());
+                    self.selected_annot_idx = None;
+                    self.annotations.push(AnnotationItem::Arrow {
+                        start_local: pt,
+                        end_local: pt,
+                        rgb: self.highlight_rgb,
+                        weight: self.annot_line_weight,
+                    });
+                    self.phase = OverlayPhase::DrawingArrow;
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.rebuild_post_bar_layout();
+                    self.invalidate_full();
+                    return;
+                }
+
+                if self.annot_tool == AnnotationTool::StepNumber {
+                    let before = self.annotations.clone();
+                    let next_num = self
+                        .annotations
+                        .iter()
+                        .filter_map(|it| match it {
+                            AnnotationItem::StepNumber { number, .. } => Some(*number),
+                            _ => None,
+                        })
+                        .max()
+                        .unwrap_or(0)
+                        + 1;
+                    self.annotations.push(AnnotationItem::StepNumber {
+                        center_local: pt,
+                        number: next_num,
+                        rgb: self.highlight_rgb,
+                    });
+                    self.selected_annot_idx = Some(self.annotations.len().saturating_sub(1));
+                    self.push_undo_snapshot(before);
+                    self.rebuild_post_bar_layout();
+                    self.schedule_adjust_clipboard_sync();
+                    self.invalidate_full();
+                    return;
+                }
+
+                if self.annot_tool == AnnotationTool::BlurRect {
+                    self.pending_pre_action_snapshot = Some(self.annotations.clone());
+                    self.selected_annot_idx = None;
+                    self.annotations.push(AnnotationItem::BlurRect {
+                        rect_local: RECT {
+                            left: pt.x,
+                            top: pt.y,
+                            right: pt.x,
+                            bottom: pt.y,
+                        },
+                        weight: self.annot_line_weight,
+                    });
+                    self.phase = OverlayPhase::DrawingBlurRect;
+                    unsafe {
+                        SetCapture(self.hwnd);
+                    }
+                    self.rebuild_post_bar_layout();
+                    self.invalidate_full();
+                    return;
+                }
+
+                if self.annot_tool == AnnotationTool::TextBox {
+                    self.pending_pre_action_snapshot = Some(self.annotations.clone());
+                    self.selected_annot_idx = None;
+                    let s = self.post_bar_scale;
+                    let def_w = ((220.0 * s).round() as i32).max(160);
+                    let def_h = ((36.0 * s).round() as i32).max(32);
+                    let right = (pt.x + def_w).min(self.vw - 4);
+                    let left = (right - def_w).max(4).min(pt.x);
+                    let bottom = (pt.y + def_h).min(self.vh - 4);
+                    let top = (bottom - def_h).max(4).min(pt.y);
+                    self.annotations.push(AnnotationItem::TextBox {
+                        body_local: RECT {
+                            left,
+                            top,
+                            right: (left + def_w).min(self.vw - 4),
+                            bottom: (top + def_h).min(self.vh - 4),
+                        },
+                        rgb: self.highlight_rgb,
+                        text: String::new(),
+                        font_face: self.config.note_font.face_name().to_string(),
+                        font_px: self.text_font_px,
+                    });
+                    self.phase = OverlayPhase::DrawingTextBox;
                     unsafe {
                         SetCapture(self.hwnd);
                     }
@@ -3008,6 +3658,7 @@ impl OverlaySession {
                         tail_local: pt,
                         style_idx: self.thinking_style_idx,
                         text: String::new(),
+                        font_px: self.thinking_font_px,
                     });
                     self.phase = OverlayPhase::DrawingThinkingCloud;
                     unsafe {
@@ -3169,8 +3820,12 @@ impl OverlaySession {
             OverlayPhase::AdjustingSelection
                 | OverlayPhase::DraggingPostBar
                 | OverlayPhase::DrawingHighlight
+                | OverlayPhase::DrawingBlurRect
                 | OverlayPhase::DrawingFreehand
+                | OverlayPhase::DrawingLine
+                | OverlayPhase::DrawingArrow
                 | OverlayPhase::DrawingThinkingCloud
+                | OverlayPhase::DrawingTextBox
                 | OverlayPhase::InteractingAnnotation { .. }
         ) {
             let mut pb_dirty = inflate_rect(self.post_bar_rect, pad_bar, self.vw, self.vh);
@@ -3350,6 +4005,20 @@ impl OverlaySession {
                     *rect_local = nr;
                 }
             }
+            OverlayPhase::DrawingBlurRect => {
+                if let Some(AnnotationItem::BlurRect { rect_local, .. }) =
+                    self.annotations.last_mut()
+                {
+                    *rect_local = normalize_rect(
+                        self.press_local.x,
+                        self.press_local.y,
+                        clamped.x,
+                        clamped.y,
+                        self.vw,
+                        self.vh,
+                    );
+                }
+            }
             OverlayPhase::DrawingFreehand => {
                 if let Some(AnnotationItem::FreehandStroke { pts_local, .. }) =
                     self.annotations.last_mut()
@@ -3365,6 +4034,18 @@ impl OverlaySession {
                     if add {
                         pts_local.push(clamped);
                     }
+                }
+            }
+            OverlayPhase::DrawingLine => {
+                if let Some(AnnotationItem::Line { end_local, .. }) = self.annotations.last_mut() {
+                    *end_local = clamped;
+                }
+            }
+            OverlayPhase::DrawingArrow => {
+                if let Some(AnnotationItem::Arrow { end_local, .. }) =
+                    self.annotations.last_mut()
+                {
+                    *end_local = clamped;
                 }
             }
             OverlayPhase::DrawingThinkingCloud => {
@@ -3385,6 +4066,34 @@ impl OverlaySession {
                     *body_local = next_body;
                 }
             }
+            OverlayPhase::DrawingTextBox => {
+                let s = self.post_bar_scale;
+                let min_w = ((80.0 * s).round() as i32).max(60);
+                let min_h = ((34.0 * s).round() as i32).max(30);
+                let moved = (clamped.x - self.press_local.x).abs()
+                    + (clamped.y - self.press_local.y).abs();
+                if moved > 4 {
+                    if let Some(AnnotationItem::TextBox { body_local, .. }) =
+                        self.annotations.last_mut()
+                    {
+                        let mut rc = normalize_rect(
+                            self.press_local.x,
+                            self.press_local.y,
+                            clamped.x,
+                            clamped.y,
+                            self.vw,
+                            self.vh,
+                        );
+                        if rc.right - rc.left < min_w {
+                            rc.right = (rc.left + min_w).min(self.vw - 4);
+                        }
+                        if rc.bottom - rc.top < min_h {
+                            rc.bottom = (rc.top + min_h).min(self.vh - 4);
+                        }
+                        *body_local = rc;
+                    }
+                }
+            }
             OverlayPhase::InteractingAnnotation { idx, kind } => {
                 let dx = clamped.x - self.press_local.x;
                 let dy = clamped.y - self.press_local.y;
@@ -3394,7 +4103,8 @@ impl OverlaySession {
                 if let Some(item) = self.annotations.get_mut(idx) {
                     match (item, kind) {
                         (
-                            AnnotationItem::HighlightBox { rect_local, .. },
+                            AnnotationItem::HighlightBox { rect_local, .. }
+                            | AnnotationItem::BlurRect { rect_local, .. },
                             AnnotationHitKind::MoveBorder,
                         ) => {
                             *rect_local = RECT {
@@ -3418,7 +4128,8 @@ impl OverlaySession {
                             }
                         }
                         (
-                            AnnotationItem::HighlightBox { rect_local, .. },
+                            AnnotationItem::HighlightBox { rect_local, .. }
+                            | AnnotationItem::BlurRect { rect_local, .. },
                             AnnotationHitKind::Resize(rh),
                         ) => {
                             let min_sz = ((16.0 * s).round() as i32).max(12);
@@ -3454,7 +4165,10 @@ impl OverlaySession {
                         }
                         (
                             AnnotationItem::ThinkingCloud {
-                                body_local, text, ..
+                                body_local,
+                                text,
+                                font_px,
+                                ..
                             },
                             AnnotationHitKind::Resize(rh),
                         ) => {
@@ -3472,7 +4186,55 @@ impl OverlaySession {
                                     (orig_rc.right - orig_rc.left).max(min_w)
                                 }
                             };
-                            let min_h = measure_thinking_box_min_height(text, draft_w, s);
+                            let min_h = measure_thinking_box_min_height(text, draft_w, *font_px, s);
+                            *body_local = apply_annot_rect_resize(
+                                orig_rc,
+                                rh,
+                                dx,
+                                dy,
+                                min_w,
+                                min_h,
+                                self.vw,
+                                self.vh,
+                            );
+                        }
+                        (
+                            AnnotationItem::TextBox { body_local, .. },
+                            AnnotationHitKind::MoveBorder | AnnotationHitKind::EditTextInterior,
+                        ) => {
+                            *body_local = RECT {
+                                left: orig_rc.left + dx,
+                                top: orig_rc.top + dy,
+                                right: orig_rc.right + dx,
+                                bottom: orig_rc.bottom + dy,
+                            };
+                        }
+                        (
+                            AnnotationItem::TextBox {
+                                body_local,
+                                text,
+                                font_face,
+                                font_px,
+                                ..
+                            },
+                            AnnotationHitKind::Resize(rh),
+                        ) => {
+                            let min_w = ((76.0 * s).round() as i32).max(64);
+                            let draft_w = match rh {
+                                AnnotResizeHandle::TopLeft
+                                | AnnotResizeHandle::BottomLeft
+                                | AnnotResizeHandle::Left => {
+                                    (orig_rc.right - (orig_rc.left + dx)).max(min_w)
+                                }
+                                AnnotResizeHandle::BottomRight | AnnotResizeHandle::Right => {
+                                    ((orig_rc.right + dx) - orig_rc.left).max(min_w)
+                                }
+                                AnnotResizeHandle::Top | AnnotResizeHandle::Bottom => {
+                                    (orig_rc.right - orig_rc.left).max(min_w)
+                                }
+                            };
+                            let min_h =
+                                measure_text_box_min_height(text, draft_w, font_face, *font_px, s);
                             *body_local = apply_annot_rect_resize(
                                 orig_rc,
                                 rh,
@@ -3489,6 +4251,54 @@ impl OverlaySession {
                             AnnotationHitKind::DragTailTip,
                         ) => {
                             *tail_local = clamped;
+                        }
+                        (
+                            AnnotationItem::Arrow {
+                                start_local,
+                                end_local,
+                                ..
+                            }
+                            | AnnotationItem::Line {
+                                start_local,
+                                end_local,
+                                ..
+                            },
+                            AnnotationHitKind::MoveBorder,
+                        ) => {
+                            *start_local = POINT {
+                                x: self.annot_drag_origin_rect.left + dx,
+                                y: self.annot_drag_origin_rect.top + dy,
+                            };
+                            *end_local = POINT {
+                                x: self.annot_drag_origin_tail.x + dx,
+                                y: self.annot_drag_origin_tail.y + dy,
+                            };
+                        }
+                        (
+                            AnnotationItem::Arrow {
+                                start_local,
+                                end_local,
+                                ..
+                            }
+                            | AnnotationItem::Line {
+                                start_local,
+                                end_local,
+                                ..
+                            },
+                            AnnotationHitKind::Resize(rh),
+                        ) => match rh {
+                            AnnotResizeHandle::TopLeft => *start_local = clamped,
+                            AnnotResizeHandle::BottomRight => *end_local = clamped,
+                            _ => {}
+                        },
+                        (
+                            AnnotationItem::StepNumber { center_local, .. },
+                            AnnotationHitKind::MoveBorder,
+                        ) => {
+                            *center_local = POINT {
+                                x: self.annot_drag_origin_tail.x + dx,
+                                y: self.annot_drag_origin_tail.y + dy,
+                            };
                         }
                         _ => {}
                     }
@@ -3577,6 +4387,18 @@ impl OverlaySession {
             ResizeHandle::BottomLeft => normalize_rect(s.left + dx, s.top, s.right, s.bottom + dy, self.vw, self.vh),
             ResizeHandle::Bottom => normalize_rect(s.left, s.top, s.right, s.bottom + dy, self.vw, self.vh),
             ResizeHandle::BottomRight => normalize_rect(s.left, s.top, s.right + dx, s.bottom + dy, self.vw, self.vh),
+            ResizeHandle::Move => {
+                let w = s.right - s.left;
+                let h = s.bottom - s.top;
+                let nl = (s.left + dx).clamp(0, (self.vw - w).max(0));
+                let nt = (s.top + dy).clamp(0, (self.vh - h).max(0));
+                RECT {
+                    left: nl,
+                    top: nt,
+                    right: nl + w,
+                    bottom: nt + h,
+                }
+            }
         };
         self.selection_local = Some(next);
     }
@@ -3712,6 +4534,85 @@ impl OverlaySession {
                     self.schedule_adjust_clipboard_sync();
                 }
             }
+            OverlayPhase::DrawingBlurRect => {
+                let keep = match self.annotations.last() {
+                    Some(AnnotationItem::BlurRect { rect_local, .. }) => {
+                        (rect_local.right - rect_local.left) >= 6
+                            && (rect_local.bottom - rect_local.top) >= 6
+                    }
+                    _ => false,
+                };
+                if keep {
+                    self.selected_annot_idx = Some(self.annotations.len().saturating_sub(1));
+                    if let Some(prev) = self.pending_pre_action_snapshot.take() {
+                        self.push_undo_snapshot(prev);
+                    }
+                } else {
+                    self.annotations.pop();
+                    self.pending_pre_action_snapshot = None;
+                }
+                self.phase = OverlayPhase::AdjustingSelection;
+                self.rebuild_post_bar_layout();
+                if keep {
+                    self.schedule_adjust_clipboard_sync();
+                }
+            }
+            OverlayPhase::DrawingLine => {
+                let keep = match self.annotations.last() {
+                    Some(AnnotationItem::Line {
+                        start_local,
+                        end_local,
+                        ..
+                    }) => {
+                        let dx = end_local.x - start_local.x;
+                        let dy = end_local.y - start_local.y;
+                        dx * dx + dy * dy >= 36
+                    }
+                    _ => false,
+                };
+                if keep {
+                    self.selected_annot_idx = Some(self.annotations.len().saturating_sub(1));
+                    if let Some(prev) = self.pending_pre_action_snapshot.take() {
+                        self.push_undo_snapshot(prev);
+                    }
+                } else {
+                    self.annotations.pop();
+                    self.pending_pre_action_snapshot = None;
+                }
+                self.phase = OverlayPhase::AdjustingSelection;
+                self.rebuild_post_bar_layout();
+                if keep {
+                    self.schedule_adjust_clipboard_sync();
+                }
+            }
+            OverlayPhase::DrawingArrow => {
+                let keep = match self.annotations.last() {
+                    Some(AnnotationItem::Arrow {
+                        start_local,
+                        end_local,
+                        ..
+                    }) => {
+                        let dx = end_local.x - start_local.x;
+                        let dy = end_local.y - start_local.y;
+                        dx * dx + dy * dy >= 36
+                    }
+                    _ => false,
+                };
+                if keep {
+                    self.selected_annot_idx = Some(self.annotations.len().saturating_sub(1));
+                    if let Some(prev) = self.pending_pre_action_snapshot.take() {
+                        self.push_undo_snapshot(prev);
+                    }
+                } else {
+                    self.annotations.pop();
+                    self.pending_pre_action_snapshot = None;
+                }
+                self.phase = OverlayPhase::AdjustingSelection;
+                self.rebuild_post_bar_layout();
+                if keep {
+                    self.schedule_adjust_clipboard_sync();
+                }
+            }
             OverlayPhase::DrawingFreehand => {
                 let keep = match self.annotations.last() {
                     Some(AnnotationItem::FreehandStroke { pts_local, .. }) => {
@@ -3767,6 +4668,11 @@ impl OverlaySession {
                 // Giữ nguyên `pending_pre_action_snapshot` để khi gõ xong chữ sẽ gom trọn thao tác tạo + chữ thành 1 bước Undo gọn!
                 self.start_editing_thinking_cloud(new_idx, false);
             }
+            OverlayPhase::DrawingTextBox => {
+                let new_idx = self.annotations.len().saturating_sub(1);
+                self.phase = OverlayPhase::AdjustingSelection;
+                self.start_editing_thinking_cloud(new_idx, false);
+            }
             OverlayPhase::InteractingAnnotation { idx, kind } => {
                 let moved_px = (self.cursor_local.x - self.press_local.x).abs()
                     + (self.cursor_local.y - self.press_local.y).abs();
@@ -3776,6 +4682,7 @@ impl OverlaySession {
                     && matches!(
                         self.annotations.get(idx),
                         Some(AnnotationItem::ThinkingCloud { .. })
+                            | Some(AnnotationItem::TextBox { .. })
                     )
                 {
                     if self.editing_annot_idx != Some(idx) {
@@ -4112,6 +5019,72 @@ impl OverlaySession {
                 self.rebuild_post_bar_layout();
                 self.invalidate_full();
             }
+            PostBarBtnId::ToggleToolText => {
+                self.commit_active_thinking_edit();
+                self.annot_tool = if self.annot_tool == AnnotationTool::TextBox {
+                    AnnotationTool::HighlightShape
+                } else {
+                    AnnotationTool::TextBox
+                };
+                self.selected_annot_idx = None;
+                self.rebuild_post_bar_layout();
+                self.invalidate_full();
+            }
+            PostBarBtnId::ToggleToolLine => {
+                self.commit_active_thinking_edit();
+                self.annot_tool = if self.annot_tool == AnnotationTool::Line {
+                    AnnotationTool::HighlightShape
+                } else {
+                    AnnotationTool::Line
+                };
+                self.selected_annot_idx = None;
+                self.rebuild_post_bar_layout();
+                self.invalidate_full();
+            }
+            PostBarBtnId::ToggleToolArrow => {
+                self.commit_active_thinking_edit();
+                self.annot_tool = if self.annot_tool == AnnotationTool::Arrow {
+                    AnnotationTool::HighlightShape
+                } else {
+                    AnnotationTool::Arrow
+                };
+                self.selected_annot_idx = None;
+                self.rebuild_post_bar_layout();
+                self.invalidate_full();
+            }
+            PostBarBtnId::ToggleToolStepNumber => {
+                self.commit_active_thinking_edit();
+                self.annot_tool = if self.annot_tool == AnnotationTool::StepNumber {
+                    AnnotationTool::HighlightShape
+                } else {
+                    AnnotationTool::StepNumber
+                };
+                self.selected_annot_idx = None;
+                self.rebuild_post_bar_layout();
+                self.invalidate_full();
+            }
+            PostBarBtnId::ToggleToolBlurRect => {
+                self.commit_active_thinking_edit();
+                self.annot_tool = if self.annot_tool == AnnotationTool::BlurRect {
+                    AnnotationTool::HighlightShape
+                } else {
+                    AnnotationTool::BlurRect
+                };
+                self.selected_annot_idx = None;
+                self.rebuild_post_bar_layout();
+                self.invalidate_full();
+            }
+            PostBarBtnId::ToggleToolMoveFrame => {
+                self.commit_active_thinking_edit();
+                self.annot_tool = if self.annot_tool == AnnotationTool::MoveFrame {
+                    AnnotationTool::HighlightShape
+                } else {
+                    AnnotationTool::MoveFrame
+                };
+                self.selected_annot_idx = None;
+                self.rebuild_post_bar_layout();
+                self.invalidate_full();
+            }
             PostBarBtnId::UndoAnnotation => {
                 self.commit_active_thinking_edit();
                 if self.history.undo(&mut self.annotations) {
@@ -4349,7 +5322,7 @@ impl OverlaySession {
 
         let is_thinking = matches!(
             self.annotations.get(idx),
-            Some(AnnotationItem::ThinkingCloud { .. })
+            Some(AnnotationItem::ThinkingCloud { .. }) | Some(AnnotationItem::TextBox { .. })
         );
         let has_multiple = self.annotations.len() > 1;
         let t = Tr(self.lang);
@@ -4677,6 +5650,11 @@ impl OverlaySession {
     }
 
     fn on_mouse_wheel(&mut self, delta: i16) {
+        if self.phase == OverlayPhase::AdjustingSelection && !self.video_mode && delta != 0 {
+            let step = if delta > 0 { 2 } else { -2 };
+            self.adjust_note_font_size(step);
+            return;
+        }
         if (self.phase == OverlayPhase::Hovering || self.is_ctrl_multi_hover_active())
             && !self.mode_menu_open
             && (self.video_mode || matches!(self.active_mode, SnipMode::Smart | SnipMode::Window))
@@ -4726,8 +5704,12 @@ impl OverlaySession {
                             | OverlayPhase::DraggingRect
                             | OverlayPhase::DraggingFreeform
                             | OverlayPhase::DrawingHighlight
+                            | OverlayPhase::DrawingBlurRect
                             | OverlayPhase::DrawingFreehand
-                            | OverlayPhase::DrawingThinkingCloud => IDC_CROSS,
+                            | OverlayPhase::DrawingLine
+                            | OverlayPhase::DrawingArrow
+                            | OverlayPhase::DrawingThinkingCloud
+                            | OverlayPhase::DrawingTextBox => IDC_CROSS,
                             OverlayPhase::InteractingAnnotation { kind, .. } => match kind {
                                 AnnotationHitKind::DeleteBadge => IDC_HAND,
                                 AnnotationHitKind::MoveBorder
@@ -4798,6 +5780,10 @@ impl OverlaySession {
                                     handle_to_cursor(
                                         self.hit_test_selection_handles(self.cursor_local).unwrap(),
                                     )
+                                } else if !self.video_mode
+                                    && self.annot_tool == AnnotationTool::MoveFrame
+                                {
+                                    IDC_SIZEALL
                                 } else if !self.video_mode
                                     && self.annot_tool != AnnotationTool::None
                                 {
@@ -4998,8 +5984,12 @@ impl OverlaySession {
                 | OverlayPhase::DraggingPostBar
                 | OverlayPhase::MovingOrResizing(_)
                 | OverlayPhase::DrawingHighlight
+                | OverlayPhase::DrawingBlurRect
                 | OverlayPhase::DrawingFreehand
+                | OverlayPhase::DrawingLine
+                | OverlayPhase::DrawingArrow
                 | OverlayPhase::DrawingThinkingCloud
+                | OverlayPhase::DrawingTextBox
                 | OverlayPhase::InteractingAnnotation { .. }
         );
 
@@ -5390,8 +6380,12 @@ impl OverlaySession {
             OverlayPhase::AdjustingSelection
                 | OverlayPhase::DraggingPostBar
                 | OverlayPhase::DrawingHighlight
+                | OverlayPhase::DrawingBlurRect
                 | OverlayPhase::DrawingFreehand
+                | OverlayPhase::DrawingLine
+                | OverlayPhase::DrawingArrow
                 | OverlayPhase::DrawingThinkingCloud
+                | OverlayPhase::DrawingTextBox
                 | OverlayPhase::InteractingAnnotation { .. }
         ) && !self.post_buttons.is_empty()
         {
@@ -5870,7 +6864,17 @@ impl OverlaySession {
                                 continue;
                             }
                             let (id, rect) = (b.id, b.rect);
-                            if matches!(id, PostBarBtnId::ToggleEditor | PostBarBtnId::Shape(_) | PostBarBtnId::Freehand | PostBarBtnId::Palette) {
+                            if matches!(
+                                id,
+                                PostBarBtnId::ToggleEditor
+                                    | PostBarBtnId::Shape(_)
+                                    | PostBarBtnId::Freehand
+                                    | PostBarBtnId::ToggleToolLine
+                                    | PostBarBtnId::ToggleToolArrow
+                                    | PostBarBtnId::ToggleToolStepNumber
+                                    | PostBarBtnId::ToggleToolBlurRect
+                                    | PostBarBtnId::Palette
+                            ) {
                                 self.editor_icon(id, rect, fg);
                                 if id == PostBarBtnId::Palette {
                                     let arrow = RECT { left: rect.right - sc(20), right: rect.right - sc(5), ..rect };
@@ -5880,6 +6884,42 @@ impl OverlaySession {
                             }
                             if b.id == PostBarBtnId::ToggleToolThinking {
                                 draw_thinking_cloud_button_glyph(
+                                    self.back_dib.as_mut_slice(),
+                                    vw,
+                                    vh,
+                                    b.rect,
+                                    s,
+                                    fg,
+                                );
+                            } else if b.id == PostBarBtnId::ToggleToolLine {
+                                draw_line_button_glyph(
+                                    self.back_dib.as_mut_slice(),
+                                    vw,
+                                    vh,
+                                    b.rect,
+                                    s,
+                                    fg,
+                                );
+                            } else if b.id == PostBarBtnId::ToggleToolArrow {
+                                draw_arrow_button_glyph(
+                                    self.back_dib.as_mut_slice(),
+                                    vw,
+                                    vh,
+                                    b.rect,
+                                    s,
+                                    fg,
+                                );
+                            } else if b.id == PostBarBtnId::ToggleToolStepNumber {
+                                draw_step_number_button_glyph(
+                                    self.back_dib.as_mut_slice(),
+                                    vw,
+                                    vh,
+                                    b.rect,
+                                    s,
+                                    fg,
+                                );
+                            } else if b.id == PostBarBtnId::ToggleToolBlurRect {
+                                draw_blur_rect_button_glyph(
                                     self.back_dib.as_mut_slice(),
                                     vw,
                                     vh,
@@ -6073,6 +7113,42 @@ impl OverlaySession {
                                         s,
                                         fg,
                                     );
+                                } else if b.id == PostBarBtnId::ToggleToolLine {
+                                    draw_line_button_glyph(
+                                        self.back_dib.as_mut_slice(),
+                                        vw,
+                                        vh,
+                                        b.rect,
+                                        s,
+                                        fg,
+                                    );
+                                } else if b.id == PostBarBtnId::ToggleToolArrow {
+                                    draw_arrow_button_glyph(
+                                        self.back_dib.as_mut_slice(),
+                                        vw,
+                                        vh,
+                                        b.rect,
+                                        s,
+                                        fg,
+                                    );
+                                } else if b.id == PostBarBtnId::ToggleToolStepNumber {
+                                    draw_step_number_button_glyph(
+                                        self.back_dib.as_mut_slice(),
+                                        vw,
+                                        vh,
+                                        b.rect,
+                                        s,
+                                        fg,
+                                    );
+                                } else if b.id == PostBarBtnId::ToggleToolBlurRect {
+                                    draw_blur_rect_button_glyph(
+                                        self.back_dib.as_mut_slice(),
+                                        vw,
+                                        vh,
+                                        b.rect,
+                                        s,
+                                        fg,
+                                    );
                                 } else {
                                     SelectObject(hdc, f_icon);
                                     draw_centered_glyph(hdc, b.glyph, b.rect);
@@ -6254,6 +7330,42 @@ impl OverlaySession {
                             s,
                             fg,
                         );
+                    } else if b.id == PostBarBtnId::ToggleToolLine {
+                        draw_line_button_glyph(
+                            self.back_dib.as_mut_slice(),
+                            vw,
+                            vh,
+                            b.rect,
+                            s,
+                            fg,
+                        );
+                    } else if b.id == PostBarBtnId::ToggleToolArrow {
+                        draw_arrow_button_glyph(
+                            self.back_dib.as_mut_slice(),
+                            vw,
+                            vh,
+                            b.rect,
+                            s,
+                            fg,
+                        );
+                    } else if b.id == PostBarBtnId::ToggleToolStepNumber {
+                        draw_step_number_button_glyph(
+                            self.back_dib.as_mut_slice(),
+                            vw,
+                            vh,
+                            b.rect,
+                            s,
+                            fg,
+                        );
+                    } else if b.id == PostBarBtnId::ToggleToolBlurRect {
+                        draw_blur_rect_button_glyph(
+                            self.back_dib.as_mut_slice(),
+                            vw,
+                            vh,
+                            b.rect,
+                            s,
+                            fg,
+                        );
                     } else if b.id == PostBarBtnId::ToggleToolHighlight
                         && self.annot_tool == AnnotationTool::HighlightFreehand
                     {
@@ -6422,6 +7534,42 @@ impl OverlaySession {
                             };
                             if b.id == PostBarBtnId::ToggleToolThinking {
                                 draw_thinking_cloud_button_glyph(
+                                    self.back_dib.as_mut_slice(),
+                                    vw,
+                                    vh,
+                                    b.rect,
+                                    s,
+                                    fg,
+                                );
+                            } else if b.id == PostBarBtnId::ToggleToolLine {
+                                draw_line_button_glyph(
+                                    self.back_dib.as_mut_slice(),
+                                    vw,
+                                    vh,
+                                    b.rect,
+                                    s,
+                                    fg,
+                                );
+                            } else if b.id == PostBarBtnId::ToggleToolArrow {
+                                draw_arrow_button_glyph(
+                                    self.back_dib.as_mut_slice(),
+                                    vw,
+                                    vh,
+                                    b.rect,
+                                    s,
+                                    fg,
+                                );
+                            } else if b.id == PostBarBtnId::ToggleToolStepNumber {
+                                draw_step_number_button_glyph(
+                                    self.back_dib.as_mut_slice(),
+                                    vw,
+                                    vh,
+                                    b.rect,
+                                    s,
+                                    fg,
+                                );
+                            } else if b.id == PostBarBtnId::ToggleToolBlurRect {
+                                draw_blur_rect_button_glyph(
                                     self.back_dib.as_mut_slice(),
                                     vw,
                                     vh,
@@ -6686,6 +7834,70 @@ impl OverlaySession {
                             Rgba(0, 0, 0, 0),
                             Some(((1.8 * s).max(1.4), th.accent_indicator)),
                         );
+                    }
+                }
+                AnnotSubAction::SelectLineWeight(lw) => {
+                    let br = 5.0 * s;
+                    if sb.selected {
+                        fill_round_rect_aa(
+                            buf,
+                            vw,
+                            vh,
+                            sb.rect,
+                            br,
+                            active_card_bg,
+                            Some((1.1, th.accent_indicator)),
+                        );
+                    } else if is_hov {
+                        fill_round_rect_aa(buf, vw, vh, sb.rect, br, hover_bg, None);
+                    }
+                    let bar_h = match lw {
+                        LineWeight::Thin => sc(2).max(2),
+                        LineWeight::Medium => sc(4).max(3),
+                        LineWeight::Thick => sc(7).max(5),
+                    };
+                    let cy_bar = (sb.rect.top + sb.rect.bottom) / 2;
+                    let pad_lr = sc(5).max(4);
+                    let bar_rc = RECT {
+                        left: sb.rect.left + pad_lr,
+                        top: cy_bar - bar_h / 2,
+                        right: sb.rect.right - pad_lr,
+                        bottom: cy_bar + (bar_h - bar_h / 2),
+                    };
+                    fill_round_rect_aa(
+                        buf,
+                        vw,
+                        vh,
+                        bar_rc,
+                        (bar_h as f32) * 0.5,
+                        icon_fg,
+                        None,
+                    );
+                }
+                AnnotSubAction::AdjustNoteFontSize(delta_px) => {
+                    let br = 5.0 * s;
+                    if is_hov {
+                        fill_round_rect_aa(buf, vw, vh, sb.rect, br, hover_bg, None);
+                    }
+                    let cx_b = (sb.rect.left + sb.rect.right) / 2;
+                    let cy_b = (sb.rect.top + sb.rect.bottom) / 2;
+                    let half_w = sc(5).max(4);
+                    let thick = sc(2).max(2);
+                    let h_bar = RECT {
+                        left: cx_b - half_w,
+                        top: cy_b - thick / 2,
+                        right: cx_b + half_w,
+                        bottom: cy_b + (thick - thick / 2),
+                    };
+                    fill_round_rect_aa(buf, vw, vh, h_bar, 1.0, icon_fg, None);
+                    if delta_px > 0 {
+                        let v_bar = RECT {
+                            left: cx_b - thick / 2,
+                            top: cy_b - half_w,
+                            right: cx_b + (thick - thick / 2),
+                            bottom: cy_b + half_w,
+                        };
+                        fill_round_rect_aa(buf, vw, vh, v_bar, 1.0, icon_fg, None);
                     }
                 }
                 AnnotSubAction::DeleteSelectedAnnotation => {
@@ -7242,6 +8454,11 @@ unsafe extern "system" fn overlay_wnd_proc(
         return result;
     }
 
+    if msg == WM_MOUSEWHEEL {
+        let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
+        sess.on_mouse_wheel(delta);
+        return LRESULT(0);
+    }
     match msg {
         // A normal ReleaseCapture has a null successor. A different owner
         // interrupts selection and must never trigger an implicit handoff.
@@ -7326,13 +8543,19 @@ unsafe extern "system" fn overlay_wnd_proc(
             } else if sess.phase == OverlayPhase::AdjustingSelection
                 && !sess.video_mode
                 && (0..sess.annotations.len()).rev().any(|idx| {
-                    matches!(sess.annotations[idx], AnnotationItem::ThinkingCloud { .. })
+                    matches!(
+                        sess.annotations[idx],
+                        AnnotationItem::ThinkingCloud { .. } | AnnotationItem::TextBox { .. }
+                    )
                         && sess.annotations[idx]
                             .hit_test_for_context_menu(pt, sess.post_bar_scale)
                 })
             {
                 if let Some(cidx) = (0..sess.annotations.len()).rev().find(|&idx| {
-                    matches!(sess.annotations[idx], AnnotationItem::ThinkingCloud { .. })
+                    matches!(
+                        sess.annotations[idx],
+                        AnnotationItem::ThinkingCloud { .. } | AnnotationItem::TextBox { .. }
+                    )
                         && sess.annotations[idx]
                             .hit_test_for_context_menu(pt, sess.post_bar_scale)
                 }) {
@@ -7538,6 +8761,11 @@ unsafe extern "system" fn annot_edit_subclass_proc(
         None
     };
 
+    if msg == WM_MOUSEWHEEL {
+        let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
+        sess.on_mouse_wheel(delta);
+        return LRESULT(0);
+    }
     match msg {
         0x010D => sess.composing_note = true, // WM_IME_STARTCOMPOSITION
         0x010E | 0x0008 => sess.composing_note = false, // end or focus lost
@@ -7678,6 +8906,7 @@ fn handle_to_cursor(h: ResizeHandle) -> PCWSTR {
         ResizeHandle::TopRight | ResizeHandle::BottomLeft => IDC_SIZENESW,
         ResizeHandle::Top | ResizeHandle::Bottom => IDC_SIZENS,
         ResizeHandle::Left | ResizeHandle::Right => IDC_SIZEWE,
+        ResizeHandle::Move => IDC_SIZEALL,
     }
 }
 

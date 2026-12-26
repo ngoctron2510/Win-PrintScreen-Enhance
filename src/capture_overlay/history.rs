@@ -63,6 +63,7 @@ mod tests {
         let mut current = vec![AnnotationItem::FreehandStroke {
             pts_local: vec![],
             rgb: 1,
+            weight: crate::annotations::LineWeight::Medium,
         }];
         let original = current.as_ptr();
         history.record(vec![], &current);

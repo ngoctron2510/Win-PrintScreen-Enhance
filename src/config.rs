@@ -376,6 +376,70 @@ impl SnipMode {
     }
 }
 
+/// Font chữ cho công cụ ghi chú trực tiếp (`Text`) trên ảnh chụp (mặc định `Arial`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum NoteFontFamily {
+    #[default]
+    Arial,
+    SegoeUi,
+    TimesNewRoman,
+    Tahoma,
+    Calibri,
+    Consolas,
+}
+
+impl NoteFontFamily {
+    pub const ALL: [NoteFontFamily; 6] = [
+        NoteFontFamily::Arial,
+        NoteFontFamily::SegoeUi,
+        NoteFontFamily::TimesNewRoman,
+        NoteFontFamily::Tahoma,
+        NoteFontFamily::Calibri,
+        NoteFontFamily::Consolas,
+    ];
+
+    pub fn face_name(self) -> &'static str {
+        match self {
+            NoteFontFamily::Arial => "Arial",
+            NoteFontFamily::SegoeUi => "Segoe UI",
+            NoteFontFamily::TimesNewRoman => "Times New Roman",
+            NoteFontFamily::Tahoma => "Tahoma",
+            NoteFontFamily::Calibri => "Calibri",
+            NoteFontFamily::Consolas => "Consolas",
+        }
+    }
+
+    pub fn label(self, _lang: crate::i18n::UiLang) -> &'static str {
+        self.face_name()
+    }
+
+    pub fn fluent_glyph(self) -> &'static str {
+        "\u{E8D2}"
+    }
+
+    fn as_reg_str(self) -> &'static str {
+        match self {
+            NoteFontFamily::Arial => "Arial",
+            NoteFontFamily::SegoeUi => "SegoeUi",
+            NoteFontFamily::TimesNewRoman => "TimesNewRoman",
+            NoteFontFamily::Tahoma => "Tahoma",
+            NoteFontFamily::Calibri => "Calibri",
+            NoteFontFamily::Consolas => "Consolas",
+        }
+    }
+
+    fn from_reg_str(s: &str) -> Self {
+        match s {
+            "SegoeUi" | "Segoe UI" => NoteFontFamily::SegoeUi,
+            "TimesNewRoman" | "Times New Roman" => NoteFontFamily::TimesNewRoman,
+            "Tahoma" => NoteFontFamily::Tahoma,
+            "Calibri" => NoteFontFamily::Calibri,
+            "Consolas" => NoteFontFamily::Consolas,
+            _ => NoteFontFamily::Arial,
+        }
+    }
+}
+
 /// Kiểu chụp khi kích hoạt bằng phím tắt riêng.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureHotkeySlot {
@@ -775,6 +839,10 @@ pub struct AppConfig {
     pub start_with_windows: bool,
     pub start_minimized_to_tray: bool,
     pub close_to_tray: bool,
+    /// `true` = Tự nâng quyền lên Administrator khi mở; `false` = Chạy quyền tài khoản thường (gõ tiếng Việt UniKey bình thường).
+    pub auto_elevate_admin: bool,
+    /// Font chữ mặc định cho công cụ `Text` ghi chú trực tiếp trên ảnh (mặc định `Arial`).
+    pub note_font: NoteFontFamily,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -855,6 +923,8 @@ impl AppConfig {
             start_with_windows: false,
             start_minimized_to_tray: false,
             close_to_tray: true,
+            auto_elevate_admin: false,
+            note_font: NoteFontFamily::Arial,
         }
     }
 
@@ -1206,6 +1276,8 @@ fn save_config_to_registry(cfg: &AppConfig) -> Result<(), String> {
         write_reg_dword(hk, "StartWithWindows", u32::from(cfg.start_with_windows));
         write_reg_dword(hk, "StartMinimizedToTray", u32::from(cfg.start_minimized_to_tray));
         write_reg_dword(hk, "CloseToTray", u32::from(cfg.close_to_tray));
+        write_reg_dword(hk, "AutoElevateAdmin", u32::from(cfg.auto_elevate_admin));
+        write_reg_sz_val(hk, "NoteFont", cfg.note_font.as_reg_str());
         write_reg_sz_val(hk, "ConfigJsonPath", &config_file_path().to_string_lossy());
 
         let _ = RegCloseKey(hk);
@@ -1468,6 +1540,12 @@ fn load_config_from_registry() -> Option<(AppConfig, u32)> {
             close_to_tray: read_reg_dword(&subkey, "CloseToTray")
                 .map(|v| v != 0)
                 .unwrap_or(def.close_to_tray),
+            auto_elevate_admin: read_reg_dword(&subkey, "AutoElevateAdmin")
+                .map(|v| v != 0)
+                .unwrap_or(def.auto_elevate_admin),
+            note_font: read_reg_sz_val(&subkey, "NoteFont")
+                .map(|s| NoteFontFamily::from_reg_str(&s))
+                .unwrap_or(def.note_font),
         }, schema_ver))
     }
 }
